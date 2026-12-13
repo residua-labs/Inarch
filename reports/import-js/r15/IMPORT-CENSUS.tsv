@@ -1,0 +1,5 @@
+# JS mechanical importer census required by interfaces/IMPORT-0.md
+# producer	kind	status	note
+tools/merge_r15_executable_union.py	python-producer	owed-port	proof-gate finalizer and executable-union merger; Python producers stay off main
+tools/run_r15_literal_proofs.py	python-producer	owed-port	113-proof gate producer; evidence is validated from its frozen job log
+tools/r15_corpus_differential.py	python-producer	owed-port	corpus differential driver; Python producers stay off main

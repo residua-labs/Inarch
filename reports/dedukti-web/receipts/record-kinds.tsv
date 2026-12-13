@@ -1,0 +1,7 @@
+field	value
+library_q	f2cb0aa119dde128580a7c880b48542e413eca22e3d414d4487dd6c44f0d409b
+tool_q	3041c342d87ac44393cac2f19342cbca1e5ffff79f6d97cf5f3b34a6ee8377c9
+result	one definition and one theorem witnessed, one named checker refusal
+controls	4/4 E0 and 4/4 E1
+records_q	f8b6431b84091e70c948386cc77b95b5ef8d9f6ca5b4b93080f9f4b20028246b
+premise	GlobalWf

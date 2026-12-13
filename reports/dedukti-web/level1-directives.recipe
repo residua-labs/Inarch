@@ -1,0 +1,74 @@
+#!/bin/sh
+# provenance: ours (searched: DEDUKTI-CLOSE-0, Level1.lean, and LEVEL1-MATITA.md)
+set -eu
+
+level1=$(realpath "$1")
+dk=$(realpath "$2")
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT HUP INT TERM
+mkdir "$scratch/input"
+cat >"$scratch/input/support.dk" <<'DK'
+A : Type.
+a : A.
+b : A.
+def {|g. #UNKNOWN|} : A.
+[] {|g. #UNKNOWN|} --> a.
+DK
+cat >"$scratch/input/directives.dk" <<'DK'
+#NAME directives.
+#REQUIRE support.
+def {|g. #UNKNOWN|} : support.A.
+[] {|g. #UNKNOWN|} --> support.b.
+#PRINT "literal. #NAME spoof. #REQUIRE directives. escaped quote: \".".
+#GDT {|g. #UNKNOWN|}.
+#GDT support.{|g. #UNKNOWN|}.
+#EVAL support.a.
+#EVAL [SNF,CBN,3] support.a.
+#EVAL [WHNF,CBV,1] support.a.
+#INFER [CBSV] support.a.
+#CHECK support.a : support.A.
+#CHECK support.a == support.a.
+#CHECKNOT support.a : Type.
+#CHECKNOT support.a == support.b.
+#ASSERT support.a : support.A.
+#ASSERT support.a == support.a.
+#ASSERTNOT support.a : Type.
+#ASSERTNOT support.a == support.b.
+#INFER (; nested (; #UNKNOWN. ;) ;) (support.{|g. #UNKNOWN|}).def exported_value : support.A := support.a.
+thm exported_theorem : support.A := exported_value.
+DK
+(cd "$scratch/input" && "$dk" check -q -e support.dk directives.dk)
+"$level1" --lib-id directives --input-dir "$scratch/input" --sample 2 \
+  --out-records "$scratch/records.tsv" --out-summary "$scratch/summary.tsv" \
+  --out-witnesses "$scratch/witnesses.tsv"
+awk -F '\t' '
+  FNR == 1 {next}
+  $2 == "directives.exported_value" && $3 == "def" {defs++}
+  $2 == "directives.exported_theorem" && $3 == "thm" {thms++}
+  END {exit !(NR == 3 && defs == 1 && thms == 1)}
+' "$scratch/witnesses.tsv"
+
+mkdir "$scratch/control"
+reject() {
+  expected=$1
+  printf '%s\n' "$2" >"$scratch/control/bad.dk"
+  rm -f "$scratch/control.tsv"
+  if "$level1" --lib-id directives_control --input-dir "$scratch/control" \
+    --out-records "$scratch/control.tsv" >"$scratch/control.log" 2>&1; then
+    printf 'directive_control_admitted:%s\n' "$expected" >&2
+    return 1
+  fi
+  if ! grep -Fx "reader:bad.dk:$expected" "$scratch/control.log"; then
+    cat "$scratch/control.log" >&2
+    return 1
+  fi
+  test ! -e "$scratch/control.tsv"
+}
+reject unsupported_directive:'#UNKNOWN' 'A : Type. #UNKNOWN a.'
+reject malformed_directive:'#NAME' '#NAME .'
+reject malformed_directive:'#PRINT' '#PRINT a.'
+reject unterminated_directive:'#PRINT' '#PRINT "no closing quote.'
+reject unterminated_directive:'#EVAL' '#EVAL a #UNKNOWN b.'
+reject misplaced_directive:'#GDT' 'A : Type #GDT a.'
+
+printf 'DEDUKTI_WEB_DIRECTIVES query_kinds=8 module_directives=2 witnesses=2 controls=6/6\n'

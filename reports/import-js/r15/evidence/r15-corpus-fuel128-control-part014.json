@@ -1,0 +1,41 @@
+{
+  "byte_equal_shards": [
+    {
+      "name": "shard-00",
+      "sha256": "965448a24929127d513edeaf3c73546c2aab5e0fb853da403052b09d8c153f42"
+    },
+    {
+      "name": "shard-01",
+      "sha256": "cc52fceda64a548003e956f52383cd0a6fc532c67cc6af7af958dc44abfc465a"
+    },
+    {
+      "name": "shard-02",
+      "sha256": "29502c9b178c9deac87fdd59d9529b43fe31defa1c717e3aea22fb1b1397caa6"
+    },
+    {
+      "name": "shard-03",
+      "sha256": "dadbd5d7472e9dae487b2c28f6b0ba6a9e05c102f59dd837bf00d716af48e2b7"
+    }
+  ],
+  "cap_run_head": "77be4c77bd01c3e6729202fc5ab1086a9800ad1d",
+  "cap_summary_sha256": "8a1e1d8cb5bdb114641650477b4d499d0e630abe8d8720dfb338e1b0d72316d0",
+  "corpus_machine_fuel": 128000000,
+  "counts": {
+    "cases": 560,
+    "compared": 337,
+    "entered": 6375,
+    "equal": 337,
+    "equal_pass": 294,
+    "filtered": 223,
+    "matched": 6375
+  },
+  "legacy_fuel_key": "target-scaled corpusMachineFuel(entered)",
+  "legacy_run_head": "31c32abb2423df8076aad22160de06e87bddf466",
+  "legacy_summary_sha256": "dc77275c584ce2b60c5c1a1a7152eec2b79b5a4b2b19622c3b56bae4a927fa66",
+  "partition": {
+    "count": 96,
+    "index": 14
+  },
+  "reason": "No evaluator monotonicity lemma is cited; this unaffected partition was rerun at the explicit cap and every shard receipt is byte-identical.",
+  "schema": "r15-corpus-fuel-control-v1"
+}

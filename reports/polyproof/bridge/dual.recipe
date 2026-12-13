@@ -1,0 +1,45 @@
+#!/bin/sh
+set -eu
+export LC_ALL=C
+ulimit -c 0
+input=$(realpath "$1")
+streams=$(realpath "$2")
+out=$3
+mkdir -p "$out"
+out=$(realpath "$out")
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT HUP INT TERM
+for name in con-leche run-ndjson-436; do
+  gzip -dc "$input/$name.gz" >"$scratch/$name"
+  chmod +x "$scratch/$name"
+done
+printf '%s  %s\n' \
+  d7a494da772ac4e8f22af902737f8efd04c559b46f46bcadfef229d2ac831c34 con-leche \
+  32967447892e727be42353467895683a85303bd35955224dc01b0737fe5c0e29 run-ndjson-436 \
+  >"$out/kernels.sha256"
+(cd "$scratch" && sha256sum -c "$out/kernels.sha256")
+(cd "$streams" && sha256sum bridge.ndjson bridge-bad-proof.ndjson bridge-records.tsv) >"$out/streams.sha256"
+last_theorem=$(awk -F '\t' '$3=="thm" {last=$2} END {print last}' "$streams/bridge-records.tsv")
+test -n "$last_theorem"
+printf 'phase\trc\n' >"$out/verdicts.tsv"
+run() {
+  label=$1
+  expected=$2
+  shift 2
+  rc=0
+  /usr/bin/time -f 'wall_s=%e peak_kib=%M' timeout -k 5 22 "$@" >"$out/$label.log" 2>&1 || rc=$?
+  printf '%s\t%d\n' "$label" "$rc" >>"$out/verdicts.tsv"
+  cat "$out/$label.log"
+  [ "$rc" -eq "$expected" ]
+}
+normal="$streams/bridge.ndjson"
+mutant="$streams/bridge-bad-proof.ndjson"
+run con-leche 0 "$scratch/con-leche" --verified --jobs=1 "$normal"
+grep -E 'accepted [1-9][0-9]* declarations' "$out/con-leche.log"
+run con-leche-mutant 1 "$scratch/con-leche" --verified --jobs=1 "$mutant"
+grep -F "type mismatch in theorem $last_theorem" "$out/con-leche-mutant.log"
+run lean4lean 0 "$scratch/run-ndjson-436" lean4lean "$normal"
+awk -F '\t' '$2=="lean4lean" && $3=="accept" && $4==0 && $5>0 {good=1} END {exit !good}' "$out/lean4lean.log"
+run lean4lean-mutant 1 "$scratch/run-ndjson-436" lean4lean "$mutant"
+grep -F "$last_theorem" "$out/lean4lean-mutant.log" | grep -F declTypeMismatch
+sha256sum "$out"/*.log "$out"/verdicts.tsv

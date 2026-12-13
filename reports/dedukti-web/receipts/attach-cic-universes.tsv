@@ -1,0 +1,12 @@
+field	value
+library_q	e863cc7bd30a466a60f401464a60edaf0fcf56dd8c38a01cbbdf5930171cfc8e
+tool_q	83b8917cd92dd744dac9477f214c845df83c791b9349cec939f4788f247137b0
+source	Matita arithmetic archive at 48c97b8248bf58df85519cb29831b193a4831185
+upstream_archive_q	ef41348ecd4f209ab1a292f1abd592c772042ea0486b67b48ff184c93267ee52
+job	graft-matita-cic-interpreted-20261211-043554-95144
+result	356/356 records, 24/24 definition witnesses across universes, logic, relations and booleans
+checker	Dedukti 2.7 accepted all six modules, including Matita natural arithmetic
+controls	4/4 E0 and 4/4 E1
+premise	GlobalWf
+records_q	454f8c807d8f2ec32325e9fbf783f615ea73d86e9f8a3179df28c27f55a8a5c5
+theory_q	187ed2e2f8fef43d1f49cd055c53a723c2061a605c60eb65c5b5fbafec6c4140

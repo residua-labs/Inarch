@@ -1,0 +1,69 @@
+#!/bin/sh
+set -eu
+export LC_ALL=C
+if [ "$#" -ne 4 ]; then
+  printf 'usage: sh reproduce-hol-bridges.recipe HOLIDE_EXPORTED_DIR PREDICATIVIZE_TAR GZIPPED_KERNELS NEW_OUTPUT\n' >&2
+  exit 2
+fi
+holide=$(realpath "$1")
+predicativize=$(realpath "$2")
+kernels=$(realpath "$3")
+mkdir "$4"
+out=$(realpath "$4")
+set -- opentheory isabelle
+
+recipe_dir=$(dirname "$(realpath "$0")")
+bridge=reports/polyproof/bridge
+receipts=reports/dedukti-web/receipts
+mkdir "$out/input"
+for library do
+  mkdir "$out/input/$library"
+  case "$library" in
+    opentheory)
+      cp "$holide/hol.dk" "$out/input/opentheory/hol.dk"
+      cp "$holide/axiom_extensionality.dk" "$out/input/opentheory/axiom_2Dextensionality.dk"
+      ;;
+    isabelle)
+      printf '%s  %s\n' 7e08aed3d96d5369af259e04fb2307e073f39f737eac893309a5d715dfd32f8f "$predicativize" | sha256sum -c
+      prefix=predicativize-3aeccde8a1b388540448a6c8ffd0e4ab5c200730
+      tar -xOf "$predicativize" "$prefix/theory/sttfa.dk" >"$out/input/isabelle/sttfa.dk"
+      tar -xOf "$predicativize" "$prefix/input/isabelle_sttfa.dk" >"$out/isabelle-full.dk"
+      awk -F '\t' 'NR == FNR {
+        if (FNR > 1) for (line = $2; line <= $3; line++) keep[line] = 1
+        next
+      }
+      FNR in keep' "$bridge/isabelle-roots.tsv" "$out/isabelle-full.dk" >"$out/input/isabelle/isabelle_sttfa.dk"
+      ;;
+    *) printf 'unknown HOL bridge %s\n' "$library" >&2; exit 2 ;;
+  esac
+done
+
+sh "$bridge/translate.recipe" "$out/input" "$out/output" "$@"
+printf 'library_id\tlibrary_q\toriginal_tool_q\trecords_q\tstream_q\tstatus\texpected_stream_q\traw_stream_q\tbridge_records_q\n' >"$out/reproduced.tsv"
+for library do
+  expected=$receipts/hol-bridge-$library.tsv
+  output=$out/output/$library
+  library_q=$(awk -F '\t' '$1 == "library_q" {print $2}' "$expected")
+  tool_q=$(awk -F '\t' '$1 == "tool_q" {print $2}' "$expected")
+  expected_stream_q=$(awk -F '\t' '$1 == "stream_q" {print $2}' "$expected")
+  expected_records_q=$(awk -F '\t' '$1 == "records_q" {print $2}' "$expected")
+  expected_bridge_q=$(awk '$2 == "bridge-records.tsv" {print $1}' "$receipts/hol-bridges/$library/streams.sha256")
+
+  records_q=$(sha256sum <"$output/source-records.tsv" | cut -d ' ' -f 1)
+  bridge_records_q=$(sha256sum <"$output/bridge-records.tsv" | cut -d ' ' -f 1)
+  raw_stream_q=$(sha256sum <"$output/bridge.ndjson" | cut -d ' ' -f 1)
+  stream_q=$raw_stream_q
+  status=equal
+  if [ "$library" = isabelle ] && [ "$raw_stream_q" != "$expected_stream_q" ]; then
+    # The measured variant differs only at four internal binder-name entries.
+    test "$raw_stream_q" = d6ff927eda0a19fec80f3532d8de10bb54adc3d44878388340fb1ae1266ce041
+    sh "$recipe_dir/isabelle-binders.recipe" "$output/bridge.ndjson" "$output/reference-spelling.ndjson"
+    stream_q=$(sha256sum <"$output/reference-spelling.ndjson" | cut -d ' ' -f 1)
+    status=alpha-equal
+  fi
+  test "$records_q" = "$expected_records_q"
+  test "$bridge_records_q" = "$expected_bridge_q"
+  test "$stream_q" = "$expected_stream_q"
+  sh "$bridge/dual.recipe" "$kernels" "$output" "$out/kernels/$library"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$library" "$library_q" "$tool_q" "$records_q" "$stream_q" "$status" "$expected_stream_q" "$raw_stream_q" "$bridge_records_q" >>"$out/reproduced.tsv"
+done

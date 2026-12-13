@@ -1,0 +1,51 @@
+GRAPH_STORE_START	sqlite=3.54.0 | 2026-04-09 12:25:13 8fa8248e303219400c646a885e36dfc52eae33d83f4412e3f369b2be5373aapl
+EXTRACT_OK	p1_records=58789	p1_distinct_edges=18167	p1_timings_ms=(read=4452,canon=63660,sort=2652,hash=1)	p2_records=59447	p2_distinct_edges=21468	p2_timings_ms=(read=4004,canon=87510,sort=1658,hash=1)
+INIT_P1_OK	established=15987	sel_root=6d8f541f22286c86f2d9619e92fd77c9f132138628c9093e0bb853bc8cad9ece	by_head_root=5caabe1df2bd60173debdcdad5ad5d2c3073efbcead927e57b57128d17c3d7bc	state_root=da6b106ffd978398920533f256810997e7d35c8eb06c3e05159079257386e47b	ms=1091
+EDIT_E_PART_APPENDED	p1_rechecked=0	p2_records=59447	p2_checked_unique_edges=20802	p2_checked_stmt_first=18185	established=34197	touched={ objects := 101421,
+  edges := 20802,
+  prems := 29602,
+  verdicts := 41604,
+  owners := 21468,
+  occs := 59447,
+  gnodes := 4560,
+  hot := 18210,
+  cnt := 46893 }	equal_fresh=true	ms=76230
+EDIT_A_PROOF_REPLACED	predicted=1	checked_eager=1	checked_stmt_first=1	diff_rem=1	diff_add=1	skipped_subtrees=14	touched={ objects := 7,
+  edges := 1,
+  prems := 0,
+  verdicts := 2,
+  owners := 1,
+  occs := 58789,
+  gnodes := 29,
+  hot := 31874,
+  cnt := 46476 }	equal_fresh=true	ms=1589
+EDIT_B_INSERT_MIDDLE	predicted=1	checked_eager=1	checked_stmt_first=1	p1_diff=(-0,+1,skip=9)	p2_diff=(-0,+0,skip=1)	p1_touched={ objects := 8, edges := 1, prems := 0, verdicts := 2, owners := 1, occs := 58790, gnodes := 32, hot := 1, cnt := 1 }	p2_touched={ objects := 3, edges := 0, prems := 0, verdicts := 0, owners := 0, occs := 0, gnodes := 0, hot := 0, cnt := 0 }	equal_fresh=true	ms=1168
+EDIT_C_REMOVE_UNUSED	predicted=0	checked_eager=0	head_fell=true	dropped_est=1	skipped_subtrees=9	touched={ objects := 3, edges := 0, prems := 0, verdicts := 0, owners := 0, occs := 58788, gnodes := 39, hot := 1, cnt := 1 }	equal_fresh=true	ms=112
+EDIT_D_STMT_CHANGED_5_USERS	predicted=1+5	checked_p1=1	checked_p2=5	checked_total_eager=6	checked_stmt_first=6	p1_touched={ objects := 8,
+  edges := 1,
+  prems := 2,
+  verdicts := 2,
+  owners := 1,
+  occs := 58789,
+  gnodes := 49,
+  hot := 8755,
+  cnt := 11550 }	p2_touched={ objects := 23,
+  edges := 5,
+  prems := 5,
+  verdicts := 10,
+  owners := 5,
+  occs := 59447,
+  gnodes := 113,
+  hot := 8752,
+  cnt := 11548 }	equal_fresh=true	ms=2118
+EDIT_F_SEED_WITHDRAWN	checked=0	cone_and_cycle_fell=true	dirty=4013	reset=4013	dropped_est=4010	surviving_est=30189	hot_touched=4016	cnt_touched=5235	equal_fresh=true	ms=168
+NEGATIVE_4_VALID	goal=INFINITY_AX	backward_cone_nodes=2
+EDIT_G_CHECKER_WITHDRAWN	checked=0	view_key_changed=true	old_vk=aeaa959ce7ed84e0ba2c4772b3cd96b1b8b7b259edf842bdaea28bcc107c4e0e	new_vk=aea35e540e1b6a661bc2a04e94f9ed08097ae9329425996437d4250946ca4dfc	dropped_est=1	surviving_est=34199	equal_fresh=true	ms=83
+PLANTED_CTRL_1_CORRUPT_BYTE	refusal=bad_q
+PLANTED_CTRL_2_OTHER_CONTEXT	refusal=context_mismatch
+PLANTED_CTRL_3_RANK_NOT_FALLING	refusal=rank_not_falling
+PLANTED_CTRL_4_BY_HEAD_OMITTED	refusal=bad_form:by_head_omitted_edge
+PLANTED_CTRL_5_PREMISE_ORDER	refusal=bad_q:premise_order
+PLANTED_CTRL_6_EDGE_REC_NUM	refusal=bad_form:edge_record_number
+PLANTED_CTRL_7_LEAF_65	refusal=bad_form:leaf_over_cap
+CONTROLS_7_OF_7_OK

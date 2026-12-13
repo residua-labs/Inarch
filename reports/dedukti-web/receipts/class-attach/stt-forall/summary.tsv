@@ -1,0 +1,2 @@
+library_id	files	theory_q	constants	rules	ho_rules	records_total	records_admitted	records_refused	e1_admitted	e1_sample	composed	e1_mutants_refused	refusals	records_table_q
+L04_sttforall	16	46e3e7bc100f1f3828ccca61020a0b39e12a47e882069dc20494a0a584035d45	110	6	0	319	319	0	24	24	1	4/4	none	ae2bfe4391772902d023eefa1dc905ad943672479a7eff8d06e19a44570fbf4e

@@ -1,0 +1,201 @@
+#!/bin/sh
+# Replay Pass A, the two-kernel part checks, and the global statement-cut join.
+set -eu
+export LC_ALL=C LEAN_ABORT_ON_PANIC=1
+ulimit -s 524288
+entry=$(realpath "$0")
+tab=$(printf '\t')
+base=dedukti_hol_full
+
+digest() { sha256sum "$1" | cut -d ' ' -f 1; }
+check_q() {
+  printf '%s  %s\n' "$1" "$2" | sha256sum --quiet -c -
+}
+
+part_files() {
+  signature=$1/signature
+  tag=$(printf '%03d' "$2")
+  stem=$1/parts/$tag/${base}_part_$2
+  types=$signature/${base}_types.dk
+  terms=$signature/${base}_terms.dk
+  axioms=$signature/${base}_axioms.dk
+}
+
+verify_batch_tools() {
+  check_q 6ac1035b7dfaa0f8a4f05fcf092c98825cf1d2cec1eb091de86fde2428d8d585 "$1/dkbatch"
+  check_q b5852eef8d333e8a4b719754fca65c28a671217478858734854f15e31ef41d74 "$1/dkpass_a"
+}
+
+verify_signature() {
+  check_q 3a3112cc3f3413e1638002bfcff5c2f88453d0d48171aaeb0ec16f355e615713 "$1/theory_hol.dk"
+  check_q f47b39d0b13c07e56e8944c7c2db9618d324fb14bb3a912ee1faa7c873e797ac "$1/${base}_types.dk"
+  check_q 3c5805ad83dfe9836faeb9585b30400e2185c015c008e7ba0dc6f187216e0776 "$1/${base}_terms.dk"
+  check_q 0f1d1e92a4ac26bf659a348e96cde6df839efde300ec58f1558d5225799ea543 "$1/${base}_axioms.dk"
+  check_q daabc3c66e2a2e3b89cbd69d9686ce902809513256e40330787427693db74ff8 "$1/definitions.dk"
+  check_q 446bf779db8cb2b432f375c7e8908d2f0bf099f362928343597d63a80904a6a3 "$1/catalogue.dk"
+}
+
+case "${1:-}" in
+  prepare)
+    shift
+    [ "$#" -eq 5 ]
+    source=$(realpath "$1")
+    index=$(realpath "$2")
+    bin=$(realpath "$3")
+    mkdir "$4"
+    out=$(realpath "$4")
+    jobs=$5
+    check_q 3066a176ee5ef89db4c5fd283820ea0499f326c8713d61210a368c74d70bc299 "$source/dedukti-parts.tsv"
+    verify_signature "$source/signature"
+    verify_batch_tools "$bin"
+    cut -f 1-3 "$index/parts.tsv" |
+      xargs -n 3 -P "$jobs" sh "$entry" extract "$source" "$index" "$bin" "$out"
+    while IFS="$tab" read -r part lo hi rest; do
+      tag=$(printf '%03d' "$part")
+      printf '%s\t%s/%s.dags\t%s/%s.needed\t%s/%s.premises\n' \
+        "$part" "$out" "$tag" "$out" "$tag" "$out" "$tag"
+    done < "$index/parts.tsv" > "$out/resolve.tsv"
+    "$bin/dkpass_a" resolve "$out/resolve.tsv" > "$out/resolve.log" 2>&1 || {
+      rc=$?
+      tail -n 20 "$out/resolve.log" >&2
+      exit "$rc"
+    }
+    grep -E '^PASS_A_RESOLVE parts=128 exported=[0-9]+ premises_written=26459 ms=[0-9]+$' "$out/resolve.log"
+    (cd "$out" && sha256sum ./*.premises > premises.sha256)
+    ;;
+  extract)
+    shift
+    [ "$#" -eq 7 ]
+    source=$1 index=$2 bin=$3 out=$4 part=$5 lo=$6 hi=$7
+    part_files "$source" "$part"
+    timeout 900 "$bin/dkpass_a" extract "$part" "$lo" "$hi" "$index/$tag.roots" \
+      "$index/export-ids.txt" "$out/$tag.dags" "$out/$tag.needed" --theory "$signature/theory_hol.dk" \
+      "$types" "$terms" "$axioms" "$signature/definitions.dk" "$signature/catalogue.dk" \
+      "${stem}_type_abbrevs.dk" "${stem}_term_abbrevs.dk" "$stem.dk" > "$out/$tag.extract.log" 2>&1 || {
+      rc=$?
+      printf 'PASS_A_EXTRACT part=%s rc=%s\n' "$part" "$rc" >&2
+      tail -n 20 "$out/$tag.extract.log" >&2
+      exit "$rc"
+    }
+    ;;
+  check)
+    shift
+    [ "$#" -eq 10 ]
+    source=$(realpath "$1")
+    index=$(realpath "$2")
+    bin=$(realpath "$3")
+    prefix=$(realpath "$4")
+    kernels=$(realpath "$5")
+    premises=$(realpath "$6")
+    mkdir "$7"
+    out=$(realpath "$7")
+    first=$8 last=$9 jobs=${10}
+    verify_signature "$source/signature"
+    verify_batch_tools "$bin"
+    check_q 7c6190a0c9928f3e6b826d2a91391661e8996aa7bfdf5d4af05a0b99dcc42403 "$prefix"
+    check_q d7a494da772ac4e8f22af902737f8efd04c559b46f46bcadfef229d2ac831c34 "$kernels/con-leche"
+    check_q 32967447892e727be42353467895683a85303bd35955224dc01b0737fe5c0e29 "$kernels/run-ndjson-436"
+    (cd "$premises" && sha256sum --quiet -c premises.sha256)
+    awk -v lo="$first" -v hi="$last" '$1 >= lo && $1 <= hi {print $1}' "$index/parts.tsv" |
+      xargs -n 1 -P "$jobs" sh "$entry" part "$source" "$index" "$bin" "$prefix" "$kernels" "$premises" "$out"
+    ;;
+  part)
+    shift
+    [ "$#" -eq 8 ]
+    source=$1 index=$2 bin=$3 prefix=$4 kernels=$5 premises=$6 out=$7 part=$8
+    part_files "$source" "$part"
+    input=$(awk -F '\t' -v part="$part" '$1 == part {print}' "$source/dedukti-parts.tsv")
+    expected=$(awk -F '\t' -v part="$part" '$1 == part {print}' "$index/parts.tsv")
+    read -r _ dk_q type_q term_q <<EOF
+$input
+EOF
+    read -r _ lo hi records declarations historical_input stream_pin <<EOF
+$expected
+EOF
+    check_q "$dk_q" "$stem.dk"
+    check_q "$type_q" "${stem}_type_abbrevs.dk"
+    check_q "$term_q" "${stem}_term_abbrevs.dk"
+    tmp=$out/$tag.ndjson
+    trap 'rc=$?
+      rm -f "$tmp"
+      if [ "$rc" -ne 0 ]; then
+        printf "HOL_PART_FAILED part=%s rc=%s\n" "$part" "$rc" >&2
+        for phase in batch con-leche lean4lean; do
+          log=$out/$tag.$phase.log
+          if [ -f "$log" ]; then tail -n 8 "$log" >&2; fi
+        done
+      fi' EXIT
+    timeout 900 "$bin/dkbatch" "$tmp" --theory "$signature/theory_hol.dk" --prefix "$prefix" \
+      --roots "$index/$tag.roots" --part-id "$part" --premises "$premises/$tag.premises" \
+      --verdicts "$out/$tag.verdicts" --refusals "$out/$tag.refusals" --used-premises "$out/$tag.used" \
+      --sig-dk "$types" --sig-dk "$terms" --sig-dk "$axioms" \
+      "$types" "$terms" "$axioms" "$signature/definitions.dk" "$signature/catalogue.dk" \
+      "${stem}_type_abbrevs.dk" "${stem}_term_abbrevs.dk" "$stem.dk" > "$out/$tag.batch.log" 2>&1
+    test ! -s "$out/$tag.refusals"
+    test "$(wc -l < "$out/$tag.verdicts")" -eq "$((records + 1))"
+    stream_q=$(digest "$tmp")
+    case "$stream_q" in "$stream_pin"*) ;; *) printf 'part %s unexpected stream %s (pin %s)\n' "$part" "$stream_q" "$stream_pin" >&2; exit 1 ;; esac
+    python3 - "$tmp" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], "rb") as stream:
+    axioms = [json.loads(line)["axiom"]["name"] for line in stream if line.startswith(b'{"axiom":')]
+if axioms != [116, 468]:
+    sys.exit(f"unexpected axiom names: {axioms}")
+PY
+    timeout 600 "$kernels/con-leche" --verified --jobs=1 "$tmp" > "$out/$tag.con-leche.log" 2>&1
+    grep -Fx "con-leche: accepted $declarations declarations (--verified)" "$out/$tag.con-leche.log"
+    timeout 600 "$kernels/run-ndjson-436" lean4lean "$tmp" > "$out/$tag.lean4lean.log" 2>&1
+    awk -F '\t' -v count="$((declarations - 2))" '
+      $2 == "lean4lean" && $3 == "accept" && $4 == 0 && $5 == count {accepted++}
+      END {exit accepted != 1}
+    ' "$out/$tag.lean4lean.log"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+      "$part" "$records" "$declarations" "$dk_q" "$type_q" "$term_q" \
+      "$(digest "$index/$tag.roots")" "$(digest "$premises/$tag.premises")" \
+      "$stream_q" "$(digest "$out/$tag.verdicts")" "$(digest "$out/$tag.used")" \
+      "$(digest "$bin/dkbatch")" 'propext,Quot.sound' accept > "$out/$tag.receipt"
+    printf 'HOL_PART %s records=%s decls=%s stream=%s dual=accept\n' "$part" "$records" "$declarations" "$stream_q"
+    ;;
+  join)
+    shift
+    [ "$#" -ge 4 ]
+    bin=$(realpath "$1")
+    index=$(realpath "$2")
+    mkdir "$3"
+    out=$(realpath "$3")
+    shift 3
+    verify_batch_tools "$bin"
+    for attempt do
+      for f in "$attempt/"*.receipt; do
+        [ -f "$f" ] || continue
+        name=$(basename "$f" .receipt)
+        test ! -e "$out/$name.receipt"
+        cp "$f" "$out/"
+        ln -s "$(realpath "$attempt/$name.verdicts")" "$out/$name.verdicts"
+        ln -s "$(realpath "$attempt/$name.used")" "$out/$name.used"
+      done
+    done
+    set --
+    while IFS="$tab" read -r part lo hi records declarations historical_input stream_pin; do
+      tag=$(printf '%03d' "$part")
+      IFS="$tab" read -r actual rows decls dk_q type_q term_q roots_q premises_q stream_q verdicts_q used_q tool_q axiom_set dual < "$out/$tag.receipt"
+      test "$part:$records:$declarations:propext,Quot.sound:accept" = "$actual:$rows:$decls:$axiom_set:$dual"
+      case "$stream_q" in "$stream_pin"*) ;; *) exit 1 ;; esac
+      check_q "$verdicts_q" "$out/$tag.verdicts"
+      check_q "$used_q" "$out/$tag.used"
+      check_q "$tool_q" "$bin/dkbatch"
+      set -- "$@" --part "$part" "$out/$tag.verdicts" "$out/$tag.used" accept
+    done < "$index/parts.tsv"
+    timeout 600 "$bin/dkbatch" --join "$out/join.tsv" "$@" > "$out/join.log"
+    grep -F 'JOIN parts=128 records=7719765 edges_discharged=985071 distinct_premises=5563 acyclic=1 status=accepted' "$out/join.log"
+    check_q 2c881ed98357fe5cee8829bb47811b8de92ac7676f92257ebd6d9cda90d65c4d "$out/join.tsv"
+    cat "$out/"*.receipt > "$out/reproduced.tsv"
+    digest "$out/reproduced.tsv"
+    ;;
+  *)
+    printf 'usage: sh replay-hol-batch.recipe prepare|check|join INPUTS...\n' >&2
+    exit 2
+    ;;
+esac

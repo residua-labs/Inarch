@@ -1,0 +1,86 @@
+#!/bin/sh
+# provenance: COQ-RSX-0 E2b3 step recipe via bounded remote-run work units
+set -eu
+export LC_ALL=C ELAN_TOOLCHAIN=leanprover/lean4:v4.36.0
+
+test "$#" -ge 6 -a "$#" -le 9 || {
+  printf 'usage: %s SEED_ARCHIVE RESUME_ARCHIVE_OR_DASH BUILD NATIVE_L4L OUT JOBS [CLASS_CSV ROOT VARIANTS]\n' "$0" >&2
+  exit 2
+}
+seed=$1 resume=$2 build=$3 l4l=$4 out=$5 jobs=$6
+class_csv=${7:-module.coqine_refused} root=${8:-Coq.Classes.Init} variants=${9-}
+case $root in -) root= ;; esac
+mkdir -p "$out"
+work=$(mktemp -d "${TMPDIR:-/tmp}/coq-e2b3-window.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+dest=$work/step
+
+input_store_file() {
+  isf_path=$1
+  if test -f "$isf_path"; then
+    printf '%s\n' "$isf_path"
+    return 0
+  fi
+  case $isf_path in
+    input/*) ;;
+    *) printf 'input_store_path_refused path=%s\n' "$isf_path" >&2; exit 1 ;;
+  esac
+  isf_dest=$work/input/$isf_path
+  sh reports/polyproof/coq-input-store.recipe file "$isf_path" "$isf_dest"
+  printf '%s\n' "$isf_dest"
+}
+
+seed=$(input_store_file "$seed")
+if test "$resume" != -; then
+  resume=$(input_store_file "$resume")
+fi
+
+# wy linux lean 4.36.0, coq-c8-host-probe-20261208-224032-42671
+test "$(sha256sum < "$(lean --print-prefix)/bin/lean" | cut -d ' ' -f 1)" = \
+  db7f559d05795e7af52e42bc966c90240a39dcb9712161c54c97afa546e20c00
+zstd -d -c -- "$seed" > "$work/seed.tar"
+tar -xf "$work/seed.tar" -C "$work"
+rm -f "$work/seed.tar"
+mkdir -p "$dest"
+if test "$resume" != -; then
+  zstd -d -c -- "$resume" > "$work/resume.tar"
+  tar -xf "$work/resume.tar" -C "$dest"
+  rm -f "$work/resume.tar"
+fi
+
+find "$dest" -mindepth 2 -maxdepth 2 -name check.tsv -type f |
+  sed 's,/check\.tsv$,,' | sort > "$work/before"
+set -- "$work/export" "$build" "$l4l" "$work/prev" "$dest" "$jobs" "$class_csv"
+if test -n "$variants"; then
+  set -- "$@" "$root" "$variants"
+elif test -n "$root"; then
+  set -- "$@" "$root"
+fi
+rc=0
+COQ_E2B_WINDOW=${COQ_E2B_WINDOW:-215} \
+COQ_E2B_PARALLEL_PEAK_BYTES=${COQ_E2B_PARALLEL_PEAK_BYTES:-1677721600} \
+sh reports/polyproof/COQ-E2b3-step.recipe "$@" || rc=$?
+
+test -f "$dest/meta/plan.tsv" && test -f "$dest/meta/run-context.tsv"
+awk -F '\t' '$1>0 {stem=$3; gsub(/[._]/, "__", stem); print stem}' "$dest/meta/plan.tsv" > "$out/active.txt"
+: > "$out/completed.txt"
+printf '%s\n' meta/run-context.tsv > "$work/paths"
+while IFS= read -r stem; do
+  test -f "$dest/$stem/check.tsv" || continue
+  if ! grep -Fxq "$dest/$stem" "$work/before"; then
+    printf '%s\n' "$stem" >> "$out/completed.txt"
+    printf '%s\n' "$stem" "CoqTable/$stem.olean" >> "$work/paths"
+  fi
+done < "$out/active.txt"
+if test "$rc" = 0; then
+  printf '%s\n' summary.tsv classes.tsv class-table.tsv module-table.tsv admitted-targets.tsv >> "$work/paths"
+fi
+tar -cf "$work/delta.tar" -C "$dest" -T "$work/paths"
+zstd -1 -T0 -f -o "$out/delta.tar.zst" "$work/delta.tar"
+rm -f "$work/delta.tar"
+printf 'step_rc\t%s\nactive\t%s\nnew\t%s\n' "$rc" \
+  "$(awk 'END {print NR}' "$out/active.txt")" "$(awk 'END {print NR}' "$out/completed.txt")" > "$out/progress.tsv"
+(cd "$out" && sha256sum active.txt completed.txt delta.tar.zst progress.tsv > window.sha256)
+cat "$out/progress.tsv"
+case $rc in 0|75) ;; *) exit "$rc" ;; esac

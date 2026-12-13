@@ -1,0 +1,52 @@
+#!/bin/sh
+# provenance: ours (searched: reports/dedukti-web; joins the census and attachments)
+set -eu
+
+web=reports/dedukti-web
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT HUP INT TERM
+
+check() {
+  lean --run "$web/CheckAttached.lean" exporter-statuses "$@"
+}
+
+expect_refusal() {
+  reason=$1
+  shift
+  if check "$@" >"$scratch/control.log" 2>&1; then
+    printf 'exporter_status_control_admitted:%s\n' "$reason" >&2
+    return 1
+  fi
+  if ! grep -Fx "$reason" "$scratch/control.log"; then
+    cat "$scratch/control.log" >&2
+    return 1
+  fi
+}
+
+census=$web/CENSUS.tsv
+attached=$web/ATTACHED.tsv
+refusals=$web/EXPORTER-REFUSALS.tsv
+check "$census" "$attached" "$refusals"
+
+awk -F '\t' '$1 != "E02"' "$census" >"$scratch/dropped.tsv"
+expect_refusal missing_exporter:E02 "$scratch/dropped.tsv" "$attached" "$refusals"
+
+awk -F '\t' 'BEGIN {OFS = FS} $1 == "L11_dedukti_dpll" {$17 = "refused"} {print}' \
+  "$attached" >"$scratch/bad-status.tsv"
+expect_refusal unverified_attachment:L11_dedukti_dpll "$census" "$scratch/bad-status.tsv" "$refusals"
+
+awk -F '\t' 'BEGIN {OFS = FS} $1 == "E02" {$2 = "0000000000000000000000000000000000000000"} {print}' \
+  "$refusals" >"$scratch/bad-pin.tsv"
+expect_refusal exporter_refusal_pin_mismatch:E02:0000000000000000000000000000000000000000 \
+  "$census" "$attached" "$scratch/bad-pin.tsv"
+
+awk -F '\t' 'BEGIN {OFS = FS} $1 == "L11_dedukti_dpll" {$3 = "G13"} {print}' \
+  "$attached" >"$scratch/bad-group.tsv"
+expect_refusal attachment_group_mismatch:L11_dedukti_dpll:G13:G12 \
+  "$census" "$scratch/bad-group.tsv" "$refusals"
+
+printf 'DEDUKTI_WEB_EXPORTER_STATUS_CONTROLS passed=4/4\n'
+
+lean --run "$web/CheckAttached.lean" "$attached" "$web/MATITA-ARITH.tsv" >"$scratch/legacy.log"
+grep -Fx 'DEDUKTI_WEB_ATTACHED libraries=30 verified_tables=1 records_admitted=787832 records_refused=2 e0_ok=30 e1_sample=379/379 negative_controls=4/4' \
+  "$scratch/legacy.log"

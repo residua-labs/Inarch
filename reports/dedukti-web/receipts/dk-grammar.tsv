@@ -1,0 +1,11 @@
+field	value
+library_q	0ec36d2e5bedec892f1b3e270b2baef8b8ff3e11e0030ac62f5b1dd0c431e090
+tool_q	15d0e677338e5149f58eded0337dd9b569532321b31bf6f1ab36ca0a6a96492f
+job	graft-level1-grammar-mltt-r7-20261211-022136-35511
+raw_log_sha256	913d9e55418a58f391a62f0369e3c41872ada5cceadf97dffdc84d05761f69ac
+theory_q	0ec36d2e5bedec892f1b3e270b2baef8b8ff3e11e0030ac62f5b1dd0c431e090
+records_q	d65dc464a6d1064abbcb514ef29a352c4c402a8fc555285411d094c0009e09ef
+measured_recipe_sha256	4b7d19ec64f8a9cbb7c16281fd8795af9f148ad2dda4342eafe5964f40c7d48b
+result	22/22 records, 11/11 E1 witnesses, and 4/4 E1 mutants
+controls	38 E0 refusals and 7 E1 reader refusals
+premise	GlobalWf

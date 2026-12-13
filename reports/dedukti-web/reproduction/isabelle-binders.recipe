@@ -1,0 +1,34 @@
+#!/bin/sh
+# Restore the historical serialization of four hygienic, local binder names.
+set -eu
+python3 - "$@" <<'PY'
+import json
+from pathlib import Path
+import re
+import sys
+
+source, output = map(Path, sys.argv[1:])
+historical = {96: (40, 655), 106: (79, 632), 109: (79, 626), 126: (40, 662)}
+seen = set()
+binder_references = set()
+lines = []
+
+for line in source.read_bytes().splitlines(keepends=True):
+    row = json.loads(line)
+    if row.get("in") in historical:
+        index = row["in"]
+        prefix, number = historical[index]
+        pattern = rb'\{"num":\{"pre":' + str(prefix).encode() + rb',"i":[0-9]+\},"in":' + str(index).encode() + rb'\}\n'
+        if index in seen or re.fullmatch(pattern, line) is None:
+            raise SystemExit(f"unexpected Isabelle hygienic binder intern {index}")
+        seen.add(index)
+        line = f'{{"num":{{"pre":{prefix},"i":{number}}},"in":{index}}}\n'.encode()
+    for binder in ("lam", "forallE", "letE"):
+        if binder in row and row[binder]["name"] in historical:
+            binder_references.add(row[binder]["name"])
+    lines.append(line)
+
+if seen != historical.keys() or binder_references != historical.keys():
+    raise SystemExit("missing Isabelle hygienic binder")
+output.write_bytes(b"".join(lines))
+PY

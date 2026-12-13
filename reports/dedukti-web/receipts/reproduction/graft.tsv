@@ -1,0 +1,29 @@
+metric	value
+library_q	2ac671bd9a9b539aa4b75b64ebb0e66a7dba5fdbe45b90c87ed0e9bde24af083
+tool_q	4ae11efe8e224403a66207aecad6e492f73bfc39db1aeb03cea8e7a781ef0d12
+measured_tool_q	a44157ff49dc5a48e2a0a643ef1161deb988ee4875dc8a213ce377de9f22336b
+direct_output_manifest_q	9b053bb30d8f28fe2b2eeaa009f8abe739f47ca8f18fd4d789472fa7bcc0c3e5
+stdlib_step_executions_q	635d4b580dbac90cc21599abe2ff38a6dbb07c2c95d5d4a860c313d374c82c59
+verification	GRAFT_REPRODUCTION_OK census=30 class_attachments=4 hol_bridges=2 cic_bridges=2 whole_libraries=2 stdlib_steps=11
+verification_scope	measured constituent runs and composed receipt verification
+replay_rows	40
+checked_repository_inputs	190
+checked_output_receipts	27
+verification_controls	2/2 refused: missing stdlib step and changed replay digest
+dedukti_replay_job	graft-replay-dedukti-20261211-073923-15278
+hol_replay_job	graft-replay-whole-hol-r7-20261211-093549-1172
+hol_dedukti_digests	384/384
+hol_dual_checked_parts	128/128
+hol_discharged_statements	7719765
+coq_source_job	graft-c3-coq-source-r7-20261211-145003-20613
+coq_source_rows	562: 545 exported, 16 coqine_refused, 1 producer_limit
+coq_prefix_job	graft-c3-coq-prefix-r3-20261211-130530-14330
+coq_prefix_rows	91557: 64279 admitted, 27278 named, 0 unchecked
+coq_step18_rows	91557: 67303 admitted, 24254 named, 0 unchecked
+matita_replay_job	coq-c3-matita-full-v2-20261211-005133-13977-20261211-085133-13996
+matita_fuel_job	coq-c3-matita-l4lfuel-20261211-011707-27670-20261211-091708-27683
+matita_dual_checked_modules	32/32, including 3 fuel overrides
+mathcomp_source_job	graft-c3-mathcomp-source-r2-20261211-140056-60769
+mathcomp_source_rows	42: 39 exported, 2 producer_limit, 1 coqine_refused
+mathcomp_ssrfun_job	graft-c3-mathcomp-ssrfun-r2-20261211-161814-15458
+mathcomp_laws_dual_checked	26/26

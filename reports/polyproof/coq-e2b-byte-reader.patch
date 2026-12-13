@@ -1,0 +1,23 @@
+diff --git a/semantics/Rsx/FromDedukti/batch/ByteReader.lean b/semantics/Rsx/FromDedukti/batch/ByteReader.lean
+index 47d4333401..daf8c17fef 100644
+--- a/semantics/Rsx/FromDedukti/batch/ByteReader.lean
++++ b/semantics/Rsx/FromDedukti/batch/ByteReader.lean
+@@ -428,4 +428,18 @@ def readBytesWith (tt : TermTable) (ba : ByteArray) :
+ def readBytes (ba : ByteArray) : Except String (Array Command) :=
+   (·.2) <$> readBytesWith {} ba
+ 
++private def declarationNameM (ba : ByteArray) : M (Option String) := do
++  let c ← initCur ba
++  if c.k0 == tkLBrack || c.k0 == tkRequire || c.k0 == tkOtherHash then return none
++  let c ← if c.k0 == tkName && (c.s0 == "def" || c.s0 == "injective" || c.s0 == "thm") then
++    let (_, _, next) ← stepCur ba c
++    pure next
++  else
++    pure c
++  return some (← takeName ba c).1
++
++/-- Read an original command's declaration header without parsing its proof. -/
++def declarationName (ba : ByteArray) : Except String (Option String) :=
++  (·.1) <$> (declarationNameM ba).run {}
++
+ end Rsx.FromDedukti.Batch

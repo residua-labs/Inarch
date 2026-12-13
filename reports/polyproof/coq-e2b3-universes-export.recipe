@@ -1,0 +1,126 @@
+#!/bin/sh
+# Debian 12 producer for COQ-RSX-0 E2b (3), class 8.
+set -eu
+export LC_ALL=C DEBIAN_FRONTEND=noninteractive
+
+archive=${1:?pass the pinned CoqInE source archive}
+dest=${2:?pass a fresh universe export directory}
+fixture=${3:?pass proofs/polyproof/CoqE2b3/Universes.v}
+pin=4883327df0d8bd43a3a5b2752f0752be3c650a00
+archive_q=e804ea12f2b52eec42e689723e29186c01e584a706d46fe877f91c1633a67bc4
+version=8.16.1+dfsg-1+b2
+
+q() {
+  digest=$(sha256sum < "$1")
+  printf '%s\n' "${digest%% *}"
+}
+
+grep -Fx 'VERSION_ID="12"' /etc/os-release
+test "$(q "$archive")" = "$archive_q"
+recipe_q=$(q "$0")
+apt-get -qq update
+apt-get -qq install --no-install-recommends "coq=$version" \
+  "libcoq-stdlib=$version" "libcoq-core-ocaml-dev=$version" ocaml-dune make
+
+mkdir "$dest"
+cp "$fixture" "$dest/Universes.v"
+tar -xzf "$archive" -C "$dest"
+cd "$dest"
+mkdir work logs explicit erased unconstrained
+root=$PWD
+coqine="$root/CoqInE-$pin"
+(cd "$coqine" && dune build -p coqine -j 2)
+enc=_build/predicates_eta_fix
+make -C "$coqine/encodings" "$enc/Coq.config"
+export OCAMLPATH="$coqine/_build/install/default/lib"
+plugin="$OCAMLPATH/coqine/plugin"
+theories="$(coqc -where)/theories"
+base="$coqine/encodings/$enc/Coq.config"
+sed '/^Dedukti Set Param "Lvl" "Nat"\.$/d' "$base" > erased.v
+printf '%s\n' 'Dedukti Set Param "encoding_name" "predicates_eta_fix".' >> erased.v
+cp "$base" unconstrained.v
+printf '%s\n' 'Dedukti Set Param "encoding_name" "predicates_eta_fix".' \
+  'Dedukti Set Param "upolymorphism" "true".' >> unconstrained.v
+cp unconstrained.v explicit.v
+printf '%s\n' 'Dedukti Set Param "constraints" "true".' >> explicit.v
+cp "$coqine/encodings/$enc/Coq.dk" explicit/
+
+{
+  printf 'recipe\t%s\ncoqine\t%s\n' "$recipe_q" "$archive_q"
+  dpkg-query -W -f='${Package}\t${Version}\n' coq libcoq-stdlib libcoq-core-ocaml-dev ocaml-dune
+  coqc --version
+} > producer.tsv
+
+timeout -k 10s 60s coqc -q -noglob -Q . CoqE2b3 Universes.v > logs/fixture.log 2>&1
+printf 'module\tmode\tvo_q\trc\tdk\tdk_q\tlog\tlog_q\n' > modules.tsv
+
+export_module() {
+  module=$1
+  mode=$2
+  vo=$3
+  stem=$(printf '%s' "$module" | sed 's/[._]/__/g')
+  dk="$mode/$stem.dk"
+  log="logs/$stem.$mode.log"
+  {
+    printf '%s\n' 'Declare ML Module "coqine:coqine.plugin".'
+    printf 'Require %s.\nPrint Libraries.\n' "$module"
+    if test "$module" = Coq.Classes.Init; then
+      printf '%s\n' 'Set Printing Universes.' 'Print Coq.Classes.Init.Unconvertible.' \
+        'Print Coq.Classes.Init.unconvertible.'
+    fi
+    printf 'Dedukti Set Destination "%s".\nLoad %s.\n' "$mode" "$mode"
+    printf 'Dedukti Export Library %s.\n' "$module"
+  } > work/Export.v
+  rc=0
+  timeout -k 10s 180s coqc -q -noinit -noglob -I "$plugin" -Q . CoqE2b3 -o work/Export.vo \
+    work/Export.v > "$log" 2>&1 || rc=$?
+  if test "$rc" -eq 0; then
+    test -s "$dk"
+    dk_q=$(q "$dk")
+  else
+    rm -f "$dk"
+    dk=-
+    dk_q=-
+  fi
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "$module" "$mode" "$(q "$vo")" "$rc" "$dk" "$dk_q" "$log" "$(q "$log")" >> modules.tsv
+  printf '%s %s rc=%s\n' "$module" "$mode" "$rc"
+}
+
+coq_vo() {
+  printf '%s/%s.vo\n' "$theories" "$(printf '%s' "${1#Coq.}" | tr . /)"
+}
+
+# Try the constraint-preserving producer first. Preserve a separate diagnostic
+# on refusal so the same run distinguishes a flag issue from an exporter limit.
+for library in Coq.Classes.Init Coq.Classes.CRelationClasses Coq.Classes.CMorphisms \
+  Coq.Logic.Hurkens Coq.Array.PArray Coq.Logic.StrictProp; do
+  export_module "$library" explicit "$(coq_vo "$library")"
+  if test "$rc" -ne 0; then
+    export_module "$library" unconstrained "$(coq_vo "$library")"
+  fi
+done
+export_module CoqE2b3.Universes explicit Universes.vo
+
+printf 'module\terased_q\texplicit_q\tbyte_equal\n' > comparison.tsv
+for library in Coq.Init.Datatypes Coq.Program.Basics Coq.Classes.Morphisms; do
+  export_module "$library" erased "$(coq_vo "$library")"
+  erased_q=$dk_q
+  export_module "$library" explicit "$(coq_vo "$library")"
+  byte_equal=unavailable
+  if test "$erased_q" != - && test "$dk_q" != -; then
+    byte_equal=0
+    if cmp -s "erased/$stem.dk" "explicit/$stem.dk"; then
+      byte_equal=1
+    fi
+  fi
+  printf '%s\t%s\t%s\t%s\n' "$library" "$erased_q" "$dk_q" "$byte_equal" >> comparison.tsv
+done
+
+sha256sum producer.tsv Universes.v Universes.vo modules.tsv comparison.tsv explicit/Coq.dk \
+  explicit.v erased.v unconstrained.v logs/fixture.log > export.sha256
+awk -F '\t' 'NR > 1 {if ($6 != "-") print $6 "  " $5; print $8 "  " $7}' modules.tsv >> export.sha256
+sha256sum -c --quiet export.sha256
+tar -cf export.tar producer.tsv Universes.v Universes.vo modules.tsv comparison.tsv export.sha256 \
+  explicit.v erased.v unconstrained.v explicit erased unconstrained logs
+sha256sum export.tar

@@ -1,0 +1,259 @@
+#!/bin/sh
+# Recreate attachment hashes using the source and tool pins of the original runs.
+set -eu
+export LC_ALL=C LEAN_ABORT_ON_PANIC=1
+ulimit -s 524288
+
+if [ "$#" -lt 3 ]; then
+  printf 'usage: sh reproduce.recipe ARCHIVE_DIR NORMALIZED_DK_DIR NEW_OUTPUT_DIR [LIBRARY_ID ...]\n' >&2
+  exit 2
+fi
+
+recipe_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+python3 - "$recipe_dir" "$@" <<'PY'
+import csv
+import hashlib
+import os
+from pathlib import Path, PurePosixPath
+import shutil
+import subprocess
+import sys
+import tarfile
+
+recipe_dir, archives, normalized, out = (
+    Path(arg).resolve() for arg in sys.argv[1:5]
+)
+selected = sys.argv[5:]
+config = recipe_dir / "reproduction"
+receipts = out / "receipts"
+
+
+def rows(path):
+    with path.open(newline="") as handle:
+        return list(csv.DictReader(handle, delimiter="\t"))
+
+
+def by_key(path, key):
+    result = {}
+    for row in rows(path):
+        value = row[key]
+        if value in result:
+            raise ValueError(f"{path}: duplicate {key} {value}")
+        result[value] = row
+    return result
+
+
+def digest(path):
+    sha = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            sha.update(chunk)
+    return sha.hexdigest()
+
+
+def check_digest(path, expected):
+    actual = digest(path)
+    if actual != expected:
+        raise ValueError(f"{path}: expected {expected}, got {actual}")
+
+
+recipes = by_key(config / "archives.tsv", "library_id")
+attachments = by_key(recipe_dir / "ATTACHED.tsv", "library_id")
+pins = by_key(config / "sources.tsv", "basename")
+normal_pins = {}
+for row in rows(config / "modules.tsv"):
+    by_name = normal_pins.setdefault(row["library_id"], {})
+    if row["module"] in by_name:
+        raise ValueError(f"duplicate module pin {row['library_id']}/{row['module']}")
+    by_name[row["module"]] = row["sha256"]
+if set(recipes) != set(attachments):
+    raise ValueError("archive recipe inventory differs from ATTACHED.tsv")
+libraries = selected or list(attachments)
+if len(libraries) != len(set(libraries)):
+    raise ValueError("duplicate library selection")
+for library in libraries:
+    if library not in recipes or library not in attachments:
+        raise ValueError(f"unknown archive recipe: {library}")
+
+version = subprocess.check_output(["lean", "--version"], text=True).strip()
+if "version 4.14.0," not in version or "commit 410fab728470," not in version:
+    raise ValueError(f"expected Lean 4.14.0 at 410fab728470, got {version}")
+out.mkdir()
+receipts.mkdir()
+(receipts / "lean-version.txt").write_text(version + "\n")
+build = out / "build"
+build.mkdir()
+env = dict(os.environ, LEAN_PATH=str(build))
+
+
+def command(args):
+    subprocess.run(args, env=env, cwd=build, check=True)
+
+
+def compile_module(name, source):
+    command(["lean", "-s131072", "-R", build, "-o", f"{name}.olean",
+             "-c", f"{name}.c", source])
+    command(["leanc", "-O2", "-c", "-o", f"{name}.o", f"{name}.c"])
+
+
+def restore_source(name, destination):
+    pin = pins[name]
+    source_dir = os.environ.get("REPRODUCE_TOOL_SOURCES")
+    if source_dir:
+        shutil.copyfile(Path(source_dir) / (name + ".lean"), destination)
+    else:
+        with destination.open("xb") as target:
+            subprocess.run(["git", "-C", recipe_dir, "show", f"{pin['commit']}:{pin['path']}"],
+                           stdout=target, check=True)
+    check_digest(destination, pin["sha256"])
+
+
+modules = ["Layer", "Reference", "Reader", "Lower", "LayerLower", "ByteReader"]
+for module in modules:
+    name = module + ".lean"
+    restore_source(module, build / name)
+    compile_module(module, name)
+
+tools = {}
+for driver in dict.fromkeys(recipes[library]["driver"] for library in libraries):
+    driver_dir = build / driver
+    driver_dir.mkdir()
+    restore_source(driver, driver_dir / "Level1.lean")
+    compile_module(driver + "/Level1", driver + "/Level1.lean")
+    command(["leanc", "-O2", "-o", driver + "/level1",
+             *(module + ".o" for module in modules), driver + "/Level1.o"])
+    tool_material = "\n".join([version, *(pins[name]["sha256"] for name in modules),
+                               pins[driver]["sha256"]])
+    tools[driver] = hashlib.sha256(tool_material.encode()).hexdigest()
+
+
+def copy_normalized(source, destination, pins, count):
+    destination.mkdir()
+    if len(pins) != count or set(pins) != {path.name for path in source.iterdir()}:
+        raise ValueError(f"{source}: normalized Dedukti inventory differs")
+    for name, expected in sorted(pins.items()):
+        if Path(name).name != name or not name.endswith(".dk"):
+            raise ValueError(f"{source}: invalid Dedukti module filename {name}")
+        check_digest(source / name, expected)
+        shutil.copyfile(source / name, destination / name)
+    return {name: "normalized/" + name for name in pins}
+
+
+def extract(archive, selection, destination):
+    destination.mkdir()
+    members = {}
+    joined_name = None
+    if selection.startswith("join:"):
+        _, joined_name, selection = selection.split(":", 2)
+        if Path(joined_name).name != joined_name or not joined_name.endswith(".dk"):
+            raise ValueError(f"invalid joined module filename {joined_name}")
+    patterns = selection.split(",")
+    with tarfile.open(archive, "r:*") as tar:
+        if joined_name:
+            regular = [member for member in tar if member.isfile()]
+            joined = []
+            with (destination / joined_name).open("xb") as target:
+                for pattern in patterns:
+                    matches = [member for member in regular if PurePosixPath(member.name).match(pattern)]
+                    if len(matches) != 1:
+                        raise ValueError(f"{archive}: expected one member for {pattern}, got {len(matches)}")
+                    with tar.extractfile(matches[0]) as source:
+                        shutil.copyfileobj(source, target)
+                    joined.append(matches[0].name)
+            return {joined_name: ",".join(joined)}
+        for member in tar:
+            if not member.isfile():
+                continue
+            if not any(PurePosixPath(member.name).match(p) for p in patterns):
+                continue
+            name = PurePosixPath(member.name).name
+            if not name.endswith(".dk") or name in members:
+                raise ValueError(f"{archive}: ambiguous Dedukti member {member.name}")
+            with tar.extractfile(member) as source, (destination / name).open("xb") as target:
+                shutil.copyfileobj(source, target)
+            members[name] = member.name
+    return members
+
+
+fields = ["library_id", "library_q", "tool_q", "input", "theory_q", "records_table_q",
+          "records_total", "records_admitted", "records_refused", "verdict"]
+failures = {}
+with (receipts / "reproduced.tsv").open("x", newline="") as handle:
+    writer = csv.DictWriter(handle, fieldnames=fields, delimiter="\t", lineterminator="\n")
+    writer.writeheader()
+    handle.flush()
+    for library in libraries:
+        recipe = recipes[library]
+        expected = attachments[library]
+        archive = archives / recipe["archive"]
+        driver = recipe["driver"]
+        directory = out / library
+        directory.mkdir()
+        record_path = directory / "records.tsv"
+        summary_path = directory / "summary.tsv"
+        try:
+            check_digest(archive, expected["library_q"])
+            check_digest(build / "ByteReader.lean", expected["reader_q"])
+            count = int(expected["files"])
+            if recipe["members"] == "normalized":
+                members = copy_normalized(normalized / library,
+                                          directory / "input", normal_pins[library], count)
+                source_kind = "normalized"
+            else:
+                members = extract(archive, recipe["members"], directory / "input")
+                source_kind = "archive"
+            if len(members) != count:
+                raise ValueError(f"{library}: expected {count} modules, got {len(members)}")
+            if library in normal_pins:
+                pinned_modules = normal_pins[library]
+                if set(members) != set(pinned_modules):
+                    raise ValueError(f"{library}: module inventory differs from the original exports")
+                for name, expected_module_q in pinned_modules.items():
+                    check_digest(directory / "input" / name, expected_module_q)
+            with (directory / "members.tsv").open("w") as listing:
+                for name, member in sorted(members.items()):
+                    listing.write(f"{name}\t{member}\n")
+            print(f"REPRODUCE {library} library_q={expected['library_q']}", flush=True)
+            with (directory / "level1.log").open("w") as log:
+                result = subprocess.run(
+                    [build / driver / "level1", "--lib-id", library,
+                     "--input-dir", directory / "input", "--out-records", record_path,
+                     "--out-summary", summary_path, *recipe["arguments"].split()],
+                    env=env, stdout=log, stderr=subprocess.STDOUT,
+                )
+            if summary_path.is_file():
+                shutil.copyfile(summary_path, receipts / (library + ".summary.tsv"))
+            shutil.copyfile(directory / "level1.log", receipts / (library + ".log"))
+            summary = by_key(summary_path, "library_id")[library]
+            if record_path.is_file() and record_path.stat().st_size < 4_000_000:
+                shutil.copyfile(record_path, receipts / (library + ".records.tsv"))
+            check_digest(record_path, expected["records_table_q"])
+            keys = ("files", "theory_q", "constants", "rules", "records_total",
+                    "records_admitted", "records_refused", "e1_admitted", "e1_sample",
+                    "composed", "records_table_q")
+            different = [key for key in keys if summary[key] != expected[key]]
+            if summary["e1_mutants_refused"] != expected["mutants_refused"]:
+                different.append("mutants_refused")
+            still_named_injective = (
+                result.returncode == 3
+                and expected["refusals"] == "surface_ident_injective:SET721p4_sig.injective"
+                and summary["e1_mutants_refused"] == expected["mutants_refused"]
+                and bool(summary["refusals"])
+                and all(refusal.startswith("missing_premise:SET721p4_prf.")
+                        and refusal.endswith(":SET721p4_sig.injective")
+                        for refusal in summary["refusals"].split(";"))
+            )
+            if (result.returncode and not still_named_injective) or different:
+                raise ValueError(f"level1 exit={result.returncode}; different fields {different}")
+            writer.writerow({**{key: expected[key] for key in fields
+                                if key not in {"tool_q", "input", "verdict"}},
+                             "tool_q": tools[driver], "input": source_kind, "verdict": "equal"})
+            handle.flush()
+            print(f"EQUAL {library} tool_q={tools[driver]} records_table_q={expected['records_table_q']}", flush=True)
+        except (OSError, ValueError, KeyError) as error:
+            failures[library] = str(error)
+            print(f"REFUSED {library}: {error}", file=sys.stderr, flush=True)
+
+print(f"ATTACHMENT_REPRODUCTION equal={len(libraries) - len(failures)}/{len(libraries)}")
+sys.exit(bool(failures))
+PY

@@ -1,0 +1,199 @@
+#!/bin/sh
+# provenance: Deducteam/CoqInE@4883327df0d8 plus input/step21/coqine-4883327df0d8-retyping.patch; MathComp 1.15.0-1+b4 (CeCILL-B) from Debian 12
+set -eu
+export LC_ALL=C
+
+archive=${1:?pass the pinned CoqInE source archive}
+dest=${2:?pass the MathComp export directory}
+pin=4883327df0d8bd43a3a5b2752f0752be3c650a00
+archive_q=e804ea12f2b52eec42e689723e29186c01e584a706d46fe877f91c1633a67bc4
+version=8.16.1+dfsg-1+b2
+large_timeout=${COQ_E3_MATHCOMP_LARGE_TIMEOUT:-3600}
+repo=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
+
+q() {
+  digest=$(sha256sum < "$1")
+  printf '%s\n' "${digest%% *}"
+}
+
+library_names() {
+  awk '
+    /^Loaded library files:[[:space:]]*$/ {loaded=1; next}
+    loaded && /^[[:space:]]+[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+[[:space:]]*$/ {print $1; next}
+    loaded {exit}
+  ' "$1"
+}
+
+grep -Fx 'VERSION_ID="12"' /etc/os-release
+test "$(q "$archive")" = "$archive_q"
+recipe_q=$(q "$0")
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get -qq update
+apt-get -qq install --no-install-recommends "coq=$version" \
+  "libcoq-stdlib=$version" "libcoq-core-ocaml-dev=$version" \
+  "libcoq-mathcomp-ssreflect=1.15.0-1+b4" "libcoq-mathcomp-algebra=1.15.0-1+b4" \
+  "libcoq-mathcomp-fingroup=1.15.0-1+b4" ocaml-dune=2.9.3-1 make patch
+coqc --version
+
+mkdir -p "$dest"
+test -d "$dest/CoqInE-$pin" || tar -xzf "$archive" -C "$dest"
+if ! grep -q 'Retyping.get_type_of_constr' "$dest/CoqInE-$pin/src/terms.ml"; then
+  (cd "$dest/CoqInE-$pin" && patch -p0 < "$repo/input/step21/coqine-4883327df0d8-retyping.patch")
+fi
+cd "$dest"
+coqine="$PWD/CoqInE-$pin"
+coq_dir=$(coqc -where)
+mkdir -p work records export logs
+root=$PWD
+dpkg-query -L libcoq-mathcomp-ssreflect libcoq-mathcomp-algebra > work/package-files
+sed -nE 's|^.*/user-contrib/(.*)\.vo$|\1|p' work/package-files | sort > work/packaged-paths
+test -s work/packaged-paths
+while IFS= read -r path; do
+  file=$coq_dir/user-contrib/$path.vo
+  test -f "$file"
+  sha256sum "$file"
+done < work/packaged-paths | sort -k2 > work/vo.sha256
+awk 'BEGIN {OFS="\t"} {
+  name=$2
+  sub(/^.*[/]user-contrib[/]/,"",name)
+  sub(/[.]vo$/,"",name)
+  gsub(/[/]/,".",name)
+  if (name !~ /^[A-Za-z0-9_.]+$/ || seen[name]++) exit 1
+  print name, $1
+}' work/vo.sha256 > work/sources.tsv
+test -s work/sources.tsv
+if test -n "${COQ_E3_MATHCOMP_SOURCES_Q:-}"; then
+  test "$(q work/sources.tsv)" = "$COQ_E3_MATHCOMP_SOURCES_Q"
+fi
+cut -f1 work/sources.tsv | sort > work/expected
+awk '{name=$0; gsub(/[/]/,".",name); print name}' work/packaged-paths | sort > work/packaged
+cmp work/expected work/packaged
+
+{
+  printf 'recipe\t%s\ncoqine\t%s\nvo_manifest\t%s\n' "$recipe_q" "$archive_q" "$(q work/vo.sha256)"
+  printf 'large_module_timeout_seconds\t%s\n' "$large_timeout"
+  dpkg-query -W -f='${Package}\t${Version}\n' coq libcoq-stdlib libcoq-core-ocaml-dev \
+    libcoq-mathcomp-ssreflect libcoq-mathcomp-algebra libcoq-mathcomp-fingroup ocaml-dune
+} > work/producer.tsv
+if test -f producer.tsv; then
+  cmp work/producer.tsv producer.tsv
+else
+  cp work/producer.tsv producer.tsv
+fi
+
+(cd "$coqine" && dune build -p coqine -j 2)
+enc=_build/predicates_eta_fix
+make -C "$coqine/encodings" "$enc/Coq.config"
+sed '/^Dedukti Set Param "Lvl" "Nat"\.$/d' "$coqine/encodings/$enc/Coq.config" > config.v
+printf '%s\n' 'Dedukti Set Param "encoding_name" "predicates_eta_fix".' >> config.v
+cp "$coqine/encodings/$enc/Coq.dk" export/
+export OCAMLPATH="$coqine/_build/install/default/lib"
+plugin="$OCAMLPATH/coqine/plugin"
+
+# Coq loads the .vo dependency arrays before each requested library.
+# Print Libraries emits that load order, including implicit dependencies.
+{
+  printf '%s\n' 'Declare ML Module "coqine:coqine.plugin".' 'Load config.'
+  sed 's/^/Require /; s/$/./' work/expected
+  printf '%s\n' 'Print Libraries.'
+} > Order.v
+timeout -k 10s 180s coqc -q -noinit -noglob -I "$plugin" Order.v > logs/order.log 2>&1
+library_names logs/order.log | awk 'NR==FNR {wanted[$1]=1; next} wanted[$1]' work/expected - > work/order
+sort work/order > work/actual
+cmp work/expected work/actual
+
+printf 'order\tmodule\tvo_q\tstatus\trc\tdk\tdk_q\tlog\tlog_q\tmessage\n' > modules.tsv
+printf 'module\tdependency\n' > dependencies.tsv
+order=0
+while IFS= read -r module; do
+  order=$((order + 1))
+  record="records/$module"
+  if ! test -d "$record"; then
+    stage=$(mktemp -d "work/$module.XXXXXXXX")
+    stem=$(printf '%s' "$module" | sed 's/[._]/__/g')
+    file="$stem.dk"
+    {
+      printf '%s\n' 'Declare ML Module "coqine:coqine.plugin".'
+      printf 'Require %s.\nPrint Libraries.\n' "$module"
+      printf 'Dedukti Set Destination "%s".\nLoad config.\n' "$stage"
+      printf 'Dedukti Export Library %s.\n' "$module"
+    } > Export.v
+    case "$module" in
+      mathcomp.algebra.ssralg|mathcomp.algebra.ssrnum) export_timeout=$large_timeout ;;
+      *) export_timeout=600 ;;
+    esac
+    rc=0
+    timeout -k 10s "$export_timeout" coqc -q -noinit -noglob -I "$plugin" Export.v > "$stage/coqc.log" 2>&1 || rc=$?
+    library_names "$stage/coqc.log" > "$stage/loaded"
+    if test "$rc" -eq 0; then
+      test "$(tail -n 1 "$stage/loaded")" = "$module"
+      test -s "$stage/$file"
+      printf 'exported\t0\texport/%s\t%s\tlogs/%s.log\t%s\t-\n' \
+        "$file" "$(q "$stage/$file")" "$module" "$(q "$stage/coqc.log")" > "$stage/row"
+    else
+      rm -f "$stage/$file"
+      case "$rc" in
+        124|137) status=producer_limit ;;
+        *) if grep -Fxq "Exporting $module" "$stage/coqc.log"; then
+             status=coqine_refused
+           else
+             status=coq_load_refused
+           fi ;;
+      esac
+      message=$(awk '
+        /[^[:space:]]/ {last=$0}
+        /^Error:/ {error=$0; next}
+        length(error) && /[^[:space:]]/ {error=error " " $0}
+        END {
+          if (length(error)) last=error
+          gsub(/[[:space:]]+/, " ", last)
+          print substr(last, 1, 500)
+        }' "$stage/coqc.log")
+      printf '%s\t%s\t-\t-\tlogs/%s.log\t%s\t%s\n' \
+        "$status" "$rc" "$module" "$(q "$stage/coqc.log")" "${message:-coqc exit $rc}" > "$stage/row"
+    fi
+    mv "$stage" "$record"
+  fi
+  vo_q=$(awk -F '\t' -v name="$module" '$1 == name {print $2}' work/sources.tsv)
+  printf '%s\t%s\t%s\t' "$order" "$module" "$vo_q" >> modules.tsv
+  cat "$record/row" >> modules.tsv
+  awk -v name="$module" '$0 != name {printf "%s\t%s\n", name, $0}' "$record/loaded" >> dependencies.tsv
+  ln -f "$record/coqc.log" "logs/$module.log"
+  printf '%s %s %s\n' "$order" "$module" "$(cut -f1 "$record/row")"
+done < work/order
+
+awk -F '\t' 'FNR == 1 {next}
+  NR==FNR {indexOf[$2]=$1+0; next}
+  !($1 in indexOf) || (($2 in indexOf) && indexOf[$2]>=indexOf[$1]) {print > "/dev/stderr"; bad=1; next}
+  !($2 in indexOf) {print $2}
+  END {exit bad}' modules.tsv dependencies.tsv > work/external-dependencies
+sort -u work/external-dependencies > work/external-modules
+printf 'module\tvo_q\n' > external-vo.tsv
+while IFS= read -r module; do
+  case "$module" in
+    Coq.*)
+      relative=$(printf '%s' "${module#Coq.}" | tr . /)
+      external_vo=$coq_dir/theories/$relative.vo ;;
+    mathcomp.fingroup.*)
+      relative=$(printf '%s' "$module" | tr . /)
+      external_vo=$coq_dir/user-contrib/$relative.vo ;;
+    *) printf 'unresolved external dependency %s\n' "$module" >&2; exit 1 ;;
+  esac
+  test -f "$external_vo"
+  printf '%s\t%s\n' "$module" "$(q "$external_vo")" >> external-vo.tsv
+done < work/external-modules
+awk -F '\t' 'NR > 1 && $4 == "exported" {if (seen[$6]++) exit 1; print $2, $6}' \
+  modules.tsv > work/exported
+while read -r module file; do
+  ln -f "records/$module/${file##*/}" "$file"
+done < work/exported
+
+cp work/vo.sha256 vo.sha256
+sha256sum producer.tsv vo.sha256 modules.tsv dependencies.tsv external-vo.tsv export/Coq.dk logs/order.log > export.sha256
+awk -F '\t' 'NR>1 {if ($4=="exported") print $7 "  " $6; print $9 "  " $8}' modules.tsv >> export.sha256
+sha256sum -c --quiet export.sha256
+tar -cf work/export.tar producer.tsv vo.sha256 modules.tsv dependencies.tsv external-vo.tsv export.sha256 export logs
+mv work/export.tar export.tar
+sha256sum export.tar
+awk -F '\t' 'NR>1 {count[$4]++} END {for (s in count) print s, count[s]}' modules.tsv | sort

@@ -1,0 +1,7 @@
+field	value
+library_q	d90336752983ebdefc28432cc2a434481287d0ab70fcbadcf4ba11becaa3af42
+tool_q	4a190db29ac6673b0a2a4da0880db9b579a9692af2d99f7ec0d8bcbf7d875f8f
+job	graft-exporter-statuses-20261210-230459-75705
+result	30 exporter rows, 25 attached and five named refusals
+records	787832 admitted, two refused, 379/379 E1 witnesses
+controls	4/4 attachment controls and 4/4 exporter status controls

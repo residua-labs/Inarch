@@ -1,0 +1,108 @@
+#!/bin/sh
+# provenance: COQ-RSX-0 CIC B2 MathComp-owned law evidence; consumes explicit pairs without hand editing
+set -eu
+export LC_ALL=C
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+test $# = 5 || fail 'usage: mathcomp-owned-law-join.recipe RUN_DIR RECORDS_ROOT PAIRS TABLE_OUT CONTROL_OUT'
+run=$1 records=$2 pairs=$3 table_out=$4 control_out=$5
+
+q() {
+  digest=$(sha256sum < "$1" 2>/dev/null || shasum -a256 < "$1")
+  printf '%s\n' "${digest%% *}"
+}
+
+row_line() {
+  awk -F '\t' -v n="$2" '$3==n {print; found=1; exit} END{if(!found) exit 1}' "$run/out/$1/translation.tsv"
+}
+
+target_q() {
+  awk -F '\t' -v n="$2" '$2==n {print $3; found=1; exit} END{if(!found) exit 1}' "$run/out/$1/targets.tsv"
+}
+
+checker_facts() {
+  con_log=$run/out/$1/con-leche.log
+  l4l_log=$run/out/$1/l4l.log
+  test -f "$l4l_log" || l4l_log=$run/out/$1/lean4lean.log
+  test -f "$con_log" || fail "missing $con_log"
+  test -f "$l4l_log" || fail "missing $run/out/$1/l4l.log or lean4lean.log"
+  cr=1; cc=0; lr=1; lc=0
+  grep -q 'accepted ' "$con_log" && cr=0
+  cc=$(sed -n 's/.*accepted \([0-9][0-9]*\).*/\1/p' "$con_log" | tail -1)
+  grep -q '	accept	' "$l4l_log" && lr=0
+  lc=$(awk -F '\t' '$3=="accept" {print $5}' "$l4l_log" | tail -1)
+  printf '%s\t%s\t%s\t%s\n' "$cr" "${cc:-0}" "$lr" "${lc:-0}"
+}
+
+statement_file() {
+  printf '%s/records/%s/%s.dk\n' "$records" "$1" "$2"
+}
+
+statement_has_constant() {
+  sf=$1 law=$2 constant=$3
+  test -f "$sf" || fail "missing source export $sf"
+  awk -v law="$law" -v constant="$constant" '
+    $0 == "thm " law " :" || $0 == "def " law " :" {inside=1}
+    inside && /^:=/ {inside=0}
+    inside {
+      line=$0
+      gsub(/[^A-Za-z0-9_]+/, " ", line)
+      split(line, words, /[[:space:]]+/)
+      for (i in words) if (words[i] == constant) found=1
+    }
+    END {exit !found}
+  ' "$sf"
+}
+
+emit_row() {
+  law_id=$1 cmod=$2 constant=$3 lmod=$4 law=$5 source_module=$6 source_q=$7 expected=$8 control_id=$9
+  test "$cmod" = "$lmod" || fail "this small-slice checker expects one shared MathComp source module: $law_id"
+  sf=$(statement_file "$source_module" "$lmod")
+  actual_source_q=$(q "$sf")
+  test "$actual_source_q" = "$source_q" || fail "source q mismatch for $law_id: $actual_source_q != $source_q"
+  cline=$(row_line "$cmod" "$constant") || fail "missing constant row $cmod/$constant"
+  lline=$(row_line "$lmod" "$law") || fail "missing law row $lmod/$law"
+  crow=$(printf '%s' "$cline" | cut -f1)
+  cstatus=$(printf '%s' "$cline" | cut -f6)
+  cdq=$(printf '%s' "$cline" | cut -f9)
+  ctar=$(printf '%s' "$cline" | cut -f10)
+  lrow=$(printf '%s' "$lline" | cut -f1)
+  lstatus=$(printf '%s' "$lline" | cut -f6)
+  ldq=$(printf '%s' "$lline" | cut -f9)
+  ltar=$(printf '%s' "$lline" | cut -f10)
+  ctq=$(target_q "$cmod" "$ctar") || fail "missing constant target q $ctar"
+  ltq=$(target_q "$lmod" "$ltar") || fail "missing law target q $ltar"
+  cfacts=$(checker_facts "$cmod")
+  lfacts=$(checker_facts "$lmod")
+  ccr=$(printf '%s' "$cfacts" | cut -f1); ccc=$(printf '%s' "$cfacts" | cut -f2); clr=$(printf '%s' "$cfacts" | cut -f3); clc=$(printf '%s' "$cfacts" | cut -f4)
+  lcr=$(printf '%s' "$lfacts" | cut -f1); lcc=$(printf '%s' "$lfacts" | cut -f2); llr=$(printf '%s' "$lfacts" | cut -f3); llc=$(printf '%s' "$lfacts" | cut -f4)
+  ref=no
+  if statement_has_constant "$sf" "$law" "$constant"; then ref=yes; fi
+  status=refused_wrong_law
+  if test "$cstatus" = candidate && test "$lstatus" = candidate && test "$ref" = yes && test "$ccr" = 0 && test "$clr" = 0 && test "$lcr" = 0 && test "$llr" = 0; then
+    status=accepted
+  fi
+  case $expected in
+    accept) test "$status" = accepted || fail "positive law join refused: $law_id ref=$ref cstatus=$cstatus lstatus=$lstatus" ;;
+    reject) test "$status" != accepted || fail "wrong-law control unexpectedly accepted: $law_id" ;;
+    *) fail "unknown expectation $expected for $law_id" ;;
+  esac
+  case $expected in
+    accept) out_file=$table_out ;;
+    reject) out_file=$control_out ;;
+  esac
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "$law_id" "$cmod" "$constant" "$crow" "$cdq" "$ctar" "$ctq" \
+    "$lmod" "$law" "$lrow" "$ldq" "$ltar" "$ltq" "$source_module" "$source_q" "$ref" \
+    "$ccr" "$ccc" "$clr" "$clc" "$lcr" "$lcc" "$llr" "$llc" "$control_id" "$status" >> "$out_file"
+}
+
+header='law_id	constant_module	constant	constant_row	constant_declaration_q	constant_target	constant_target_q	law_module	law	law_row	law_declaration_q	law_target	law_target_q	source_module	source_q	law_statement_references_constant	constant_con_rc	constant_con_count	constant_l4l_rc	constant_l4l_count	law_con_rc	law_con_count	law_l4l_rc	law_l4l_count	control_id	join_status'
+printf '%b\n' "$header" > "$table_out"
+printf '%b\n' "$header" > "$control_out"
+rows=$(mktemp "${TMPDIR:-/tmp}/mathcomp-law-pairs.XXXXXXXX")
+trap 'rm -f "$rows"' EXIT
+awk -F '\t' 'NR > 1' "$pairs" > "$rows"
+tab=$(printf '\t')
+while IFS="$tab" read -r law_id cmod constant lmod law source_module source_q expected control_id; do
+  emit_row "$law_id" "$cmod" "$constant" "$lmod" "$law" "$source_module" "$source_q" "$expected" "$control_id"
+done < "$rows"

@@ -1,0 +1,80 @@
+#!/bin/sh
+set -eu
+export LC_ALL=C
+ulimit -s 131072
+ulimit -c 0
+
+[ "$#" -ge 3 ] || {
+  printf 'usage: sh reports/polyproof/bridge/translate.recipe EXPORTED_INPUT_ROOT NEW_OUTPUT LIBRARY...\n' >&2
+  exit 2
+}
+root=$PWD
+input=$(realpath "$1")
+mkdir "$2"
+out=$(realpath "$2")
+shift 2
+bridge=$root/reports/polyproof/bridge
+build=$(mktemp -d)
+trap 'rm -rf "$build"' EXIT HUP INT TERM
+export LEAN_PATH=$build
+src=semantics/Rsx/FromDedukti
+
+lean --version
+printf 'phase\trc\n' >"$out/phases.tsv"
+compile() {
+  module=$1
+  shift
+  rc=0
+  printf 'BUILD %s\n' "$module"
+  /usr/bin/time -f 'wall_s=%e peak_kib=%M' timeout -k 5 67 lean -s131072 "$@" \
+    >"$out/build-$module.log" 2>&1 || rc=$?
+  printf '%s\t%d\n' "build-$module" "$rc" >>"$out/phases.tsv"
+  cat "$out/build-$module.log"
+  test "$rc" -eq 0
+}
+for module in Layer Reference Reader Lower LayerLower SourceSubstitution SourceLocalization HolSourceSignature HolBridgeLaws; do
+  compile "$module" --root="$src" -o "$build/$module.olean" "$src/$module.lean"
+done
+compile Core --root=semantics/Rsx -o "$build/Core.olean" semantics/Rsx/Core.rsd
+for module in ByteReader HolTables Translate Ndjson; do
+  compile "$module" --root="$src/batch" -o "$build/$module.olean" "$src/batch/$module.lean"
+done
+patch -s -o "$build/Level1.lean" "$root/reports/dedukti-web/Level1.lean" "$bridge/level1-observer.patch"
+printf '%s  %s\n' 2474c38053d7e163241ec32fed5442836c6cd3b5c9e03d081a9ceee69f20f612 "$build/Level1.lean" |
+  sha256sum -c
+compile Level1 --root="$build" -o "$build/Level1.olean" "$build/Level1.lean"
+
+failed=0
+for library in "$@"; do
+  case "$library" in
+    opentheory|isabelle) ;;
+    *) printf 'unknown_hol_bridge_library:%s\n' "$library" >&2; exit 2 ;;
+  esac
+  src_dir=$input/$library
+  lib_out=$out/$library
+  mkdir -p "$lib_out"
+  (cd "$src_dir" && sha256sum -c "$bridge/$library.sha256") >"$lib_out/input-verification.log" 2>&1 || exit 1
+  (
+    cd "$src_dir"
+    order=$(dk dep -s -- *.dk)
+    set -f
+    set -- $order
+    timeout -k 5 20 dk check -e -q "$@"
+  ) >"$lib_out/e0.log" 2>&1 || {
+    cat "$lib_out/e0.log"
+    exit 1
+  }
+  rc=0
+  printf 'TRANSLATE %s\n' "$library"
+  LEAN_PATH="$build:$lib_out" GRAFT_HOL_SOURCE="$src_dir" GRAFT_HOL_OUT="$lib_out" \
+    GRAFT_HOL_CONSTANTS="$root/reports/polyproof/bridge/$library.tsv" \
+    /usr/bin/time -f 'wall_s=%e peak_kib=%M' timeout -k 5 89 \
+    lean -M6144 -s131072 reports/polyproof/bridge/HolBridge.lean \
+    >"$lib_out/build.log" 2>&1 || rc=$?
+  printf '%s\t%d\n' "$library" "$rc" >>"$out/phases.tsv"
+  cat "$lib_out/build.log"
+  if [ "$rc" -ne 0 ]; then
+    failed=1
+  fi
+done
+exit "$failed"

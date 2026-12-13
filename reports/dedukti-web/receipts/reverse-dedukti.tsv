@@ -1,0 +1,9 @@
+field	value
+library_q	2bcb0bf2fc6adad18f10d8b3c1d37587e1d7397aa8219dd40a1e1cfd8022e41a
+tool_q	187861e27570fdd2b403fc3b8211ccabebcda700f5b76c4fb102d3ac438e10e5
+result	386/386 native HOL proposition definitions, 6/6 Mathlib theorems and 10/10 core theorems
+identity	both checkers accepted and both statement and value q matched on read-back
+controls	ill-typed export refused by both checkers, well-typed changed export refused at q comparison
+layer1_build	6a05038e2662035cc3439dce09f6eedb933db6a0
+layer1_runtime	77c0edac80bbdec137d543aea046f2d62ecc3baa
+mathlib_runtime	fb66ab7c5d28c0087a91faea5aca5fb40f6359cd

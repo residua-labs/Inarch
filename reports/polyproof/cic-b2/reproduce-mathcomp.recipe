@@ -1,0 +1,72 @@
+#!/bin/sh
+set -eu
+export LC_ALL=C
+export PATH=/usr/sbin:/sbin:$PATH
+
+if [ "$#" -ne 1 ]; then
+  printf 'usage: sh reproduce-mathcomp.recipe NEW_OUTPUT_DIR\n' >&2
+  exit 2
+fi
+
+repo=$(pwd -P)
+producer=reports/dedukti-web/COQ-E3-mathcomp-export-sealing-cast.recipe
+archive=input/step21/coqine-4883327df0d8bd43a3a5b2752f0752be3c650a00.tar.gz
+patch=input/step21/coqine-4883327df0d8-sealing-cast.patch
+printf '%s  %s\n' \
+  a0629afc21603e997f4d30cbee638e13be799b96ec1f2450f8aca5677bf63747 "$producer" \
+  2ad78aa6ebceab96968c7643b2d41aab1de62193b09dc0db4ccb40fbb04fc397 "$patch" |
+  sha256sum --strict -c --quiet
+test "$(uname -m)" = x86_64
+mirror=${GRAFT_DEBIAN_MIRROR:-http://deb.debian.org/debian}
+mkdir "$1"
+out=$(realpath "$1")
+mkdir "$out/setup"
+rootfs=$(mktemp -d "$out/debian.XXXXXXXX")
+
+cleanup() {
+  rc=$?
+  trap - EXIT
+  for mount_dir in output work proc; do
+    if mountpoint -q "$rootfs/$mount_dir"; then
+      umount "$rootfs/$mount_dir" || exit 1
+    fi
+  done
+  rm -rf --one-file-system -- "$rootfs"
+  exit "$rc"
+}
+trap cleanup EXIT
+
+debootstrap --variant=minbase bookworm "$rootfs" "$mirror" \
+  > "$out/setup/bootstrap.log" 2>&1
+mkdir -p "$rootfs/work" "$rootfs/output" "$rootfs/proc"
+mount --bind "$repo" "$rootfs/work"
+mount --bind "$out" "$rootfs/output"
+mount --bind /proc "$rootfs/proc"
+chroot "$rootfs" /bin/sh -c '
+  set -eu
+  export TMPDIR=/tmp
+  export COQ_E3_MATHCOMP_LARGE_TIMEOUT=600
+  export COQ_E3_MATHCOMP_SOURCES_Q=ba8cb9444f04b8095435020bd22280fd851ff2c04cde5f70ac0c571f9a3ad809
+  cd /work
+  sh "$1" "$2" /output/producer
+' sh "$producer" "$archive" > "$out/setup/producer.log" 2>&1
+
+mkdir "$out/receipt"
+src="$out/producer"
+receipt="$out/receipt"
+# Columns 8 and 9 are the producer log path and digest. Column 10 identifies
+# the refusal, including the specific offending term for a CoqInE refusal.
+cut -f1-7,10 "$src/modules.tsv" > "$receipt/modules.tsv"
+cp "$src/dependencies.tsv" "$src/external-vo.tsv" "$src/work/sources.tsv" "$receipt/"
+cp "$src/export/Coq.dk" "$receipt/encoding.dk"
+(
+  cd "$receipt"
+  sha256sum --strict -c <<'EOF'
+968e54ef957ac572fac3b356d45ccfa17b4a40f4038511797858809cba89fca0  modules.tsv
+7d8baf07386de2e4fa1fc81de9bc6a69157c05fcb2ce5e24a7cd6c137b4cdbad  dependencies.tsv
+ba8cb9444f04b8095435020bd22280fd851ff2c04cde5f70ac0c571f9a3ad809  sources.tsv
+dd720ebdcb90fdf26a128e09270502f42b52ae6b071fab8523d655b1c4316cd1  encoding.dk
+EOF
+  sha256sum modules.tsv dependencies.tsv sources.tsv encoding.dk external-vo.tsv > producer.sha256
+)
+printf 'MATHCOMP_SOURCE_REPLAY_OK\n'

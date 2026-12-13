@@ -1,0 +1,10 @@
+field	value
+library_q	5ce4e8dc08342d9f92a144f99902eca765b51245bdae35bb51180f5d77015596
+tool_q	7121876c79c183b042775b456b7ce8e4956a748a819fed013151c9278c9c2ff7
+job	graft-hol-bridge-opentheory-law-20261211-031108-59320
+control_job	graft-a2-class-witnesses-20261211-035355-92414
+result	47/47 OpenTheory records, 2/2 witnesses (one definition, one theorem)
+records_q	51247a406b68a64890117cf699a156b382dfb72d3d94efb8d30523bb073ba8f7
+theory_q	c71cfcd6e1ba95eca7505573a2f3bf04735a92990b212ea43f293299dd41cd82
+controls	4/4 E0 and 4/4 E1
+premise	GlobalWf

@@ -1,0 +1,862 @@
+-- provenance: ours (Residua Labs), the liexport1 producer for stock Lean 4.14.
+import Lean
+import Lean.Util.SCC
+
+/-!
+# residua-liexport — liexport1 producer (untrusted, spec 13 §3-§7)
+
+Emits the `liexport1` line format frozen in `docs/LEAN_EXPORT_FORMAT_V1.md`:
+a tokenized, field-isomorphic serialization of the lean4export v3.1.0 data
+model for Lean 4.14.0 (lean4export `caccfbe` does not build on 4.14;
+`d797849`'s v1 text format loses classes, safety, recursors and the header).
+
+Usage: `lake env lean --run LiexportMain.lean [--module <m> ...] [--prefix <p> ...] [--expand-out-param] [<name> ...]`
+
+- `--module <m>`: module imported into an empty environment (default `Init`; repeatable).
+- `<name>`:   positional root constants to export with their dependency cone.
+- `--prefix <p>`: also export every non-internal constant whose name starts
+  with `<p>` (repeatable; applied in environment order).
+- `--expand-out-param`: unfold saturated applications of Lean's `outParam` alias
+  in emitted expressions for importers that compare inductive telescopes structurally.
+- A call with neither names nor prefixes refuses (no accidental full dump).
+
+Output: the `#META` header on stdout line 1, then interning and declaration
+lines in dependency-first order. All emission goes to stdout; diagnostics go
+to stderr. This producer is untrusted input to the decoder — correctness is
+decided by `decodeLeanExport` and the import profile, never by this file.
+-/
+
+open Lean
+
+namespace Liexport
+
+structure Context where
+  env : Environment
+  expandOutParam : Bool := false
+  closedIdentity : Bool := false
+  expandStringLiterals : Bool := false
+
+structure State where
+  visitedNames : Std.HashMap Name Nat := .insert {} .anonymous 0
+  visitedLevels : Std.HashMap Level Nat := .insert {} .zero 0
+  visitedExprs : Std.HashMap Expr Nat := {}
+  exactExprs : Option (ExprStructMap Nat) := none
+  identityExprRows : Std.HashMap (String × String) Nat := {}
+  visitedConstants : NameSet := {}
+  /-- Maps each inductive declaration's name to the names of its recursors,
+  so a mutual block's types, constructors and recursors emit as one record. -/
+  recursorMap : NameMap NameSet := {}
+
+abbrev M := ReaderT Context (StateT State IO)
+
+def M.run (env : Environment) (act : M α) (expandOutParam : Bool := false)
+    (exactExprs : Bool := false) (closedIdentity : Bool := false) : IO α :=
+  StateT.run' (ReaderT.run (r := { env, expandOutParam, closedIdentity }) act)
+    { exactExprs := if exactExprs then some {} else none }
+
+/-- Builds `recursorMap`: for every recursor in the environment, each
+inductive it eliminates maps to the recursor's name (upstream lean4export
+initState). -/
+def initState (env : Environment) : M Unit := do
+  let mut recursorMap : NameMap NameSet := {}
+  for (_, constInfo) in env.constants do
+    if let .recInfo recVal := constInfo then
+      for indName in recVal.all do
+        let rs := (recursorMap.find? indName).getD {}
+        recursorMap := recursorMap.insert indName (rs.insert recVal.name)
+  modify fun s => { s with recursorMap }
+
+/-- Escape a string for single-token transport (format §3 and §10 v1.1).
+An empty string is encoded as `~0` (Touchstone F-004). -/
+def escape (s : String) : String :=
+  if s.isEmpty then "~0"
+  else Id.run do
+    let mut out := ""
+    for c in s.toList do
+      out := out ++ match c with
+        | '~' => "~~" | ' ' => "~s" | '\t' => "~t"
+        | '\n' => "~n" | '\r' => "~r" | c => String.singleton c
+    return out
+
+/-- Emit a line to stdout (export bytes go to stdout only). -/
+def emit (s : String) : IO Unit := IO.println s
+
+/-- Intern a name; emit `#NS`/`#NI` lines post-order. Returns its index. -/
+partial def dumpName (n : Name) : M Nat := do
+  match n with
+  | .anonymous => return 0
+  | _ =>
+    let s ← get
+    if let some i := s.visitedNames[n]? then return i
+    let (tag, fields) ← match n with
+      | .str pre str => do
+        let pi ← dumpName pre
+        pure ("NS", s!"{pi} {escape str}")
+      | .num pre num => do
+        let pi ← dumpName pre
+        pure ("NI", s!"{pi} {num}")
+      | .anonymous => unreachable!
+    let i := (← get).visitedNames.size
+    modify fun s => { s with visitedNames := s.visitedNames.insert n i }
+    emit s!"{i} #{tag} {fields}"
+    return i
+/-- Intern a level; emit `#US`/`#UM`/`#UIM`/`#UP` post-order. -/
+partial def dumpLevel (l : Level) : M Nat := do
+  match l with
+  | .zero => return 0
+  | _ =>
+    let s ← get
+    if let some i := s.visitedLevels[l]? then return i
+    let (tag, fields) ← match l with
+      | .succ a => do
+        let ai ← dumpLevel a; pure ("US", s!"{ai}")
+      | .max a b => do
+        let ai ← dumpLevel a; let bi ← dumpLevel b
+        pure ("UM", s!"{ai} {bi}")
+      | .imax a b => do
+        let ai ← dumpLevel a; let bi ← dumpLevel b
+        pure ("UIM", s!"{ai} {bi}")
+      | .param n => do
+        let ni ← dumpName n; pure ("UP", s!"{ni}")
+      | _ => unreachable!
+    let i := (← get).visitedLevels.size
+    modify fun s => { s with visitedLevels := s.visitedLevels.insert l i }
+    emit s!"{i} #{tag} {fields}"
+    return i
+
+private def biCode : BinderInfo → String
+  | .default => "d" | .implicit => "i"
+  | .strictImplicit => "s" | .instImplicit => "c"
+
+/-- The constructor expression used by the Lean 4.14 kernel for a string literal. -/
+def stringLiteral14 (s : String) : Expr :=
+  mkApp (mkConst `String.mk) (toExpr s.toList)
+
+/-- Intern an expression; emit `#E*` post-order. Refuses nonkernel
+constructors (fvar/mvar) via IO user error — out-of-profile, format §4.3. -/
+partial def dumpExpr (e : Expr) : M Nat := do
+  let ctx ← read
+  if ctx.expandStringLiterals then
+    if let .lit (.strVal s) := e then return ← dumpExpr (stringLiteral14 s)
+  if ctx.closedIdentity then
+    if let .mdata _ inner := e then return ← dumpExpr inner
+  if ctx.expandOutParam && e.isApp && e.getAppFn.isConstOf `outParam then
+    let some (.defnInfo alias) := ctx.env.find? `outParam
+      | throw (IO.userError "liexport: missing outParam definition")
+    let value := (ConstantInfo.defnInfo alias).instantiateValueLevelParams! e.getAppFn.constLevels!
+    return ← dumpExpr (value.beta e.getAppArgs)
+  let s ← get
+  let cached := match s.exactExprs with
+    | some table => table[ExprStructEq.mk e]?
+    | none => s.visitedExprs[e]?
+  if let some i := cached then return i
+  let (tag, fields) ← match e with
+    | .bvar i => pure ("EV", s!"{i}")
+    | .sort l => do
+      let li ← dumpLevel l; pure ("ES", s!"{li}")
+    | .const n us => do
+      let ni ← dumpName n
+      let uis ← us.mapM dumpLevel
+      let ustr := uis.foldl (fun a u => s!"{a} {u}") ""
+      pure ("EC", s!"{ni}{ustr}")
+    | .app f a => do
+      let fi ← dumpExpr f; let ai ← dumpExpr a
+      pure ("EA", s!"{fi} {ai}")
+    | .lam n t b bi => do
+      let ni ← dumpName (if ctx.closedIdentity then .anonymous else n); let ti ← dumpExpr t; let bi2 ← dumpExpr b
+      pure ("EL", s!"{biCode bi} {ni} {ti} {bi2}")
+    | .forallE n t b bi => do
+      let ni ← dumpName (if ctx.closedIdentity then .anonymous else n); let ti ← dumpExpr t; let bi2 ← dumpExpr b
+      pure ("EP", s!"{biCode bi} {ni} {ti} {bi2}")
+    | .letE n t v b nondep => do
+      let ni ← dumpName (if ctx.closedIdentity then .anonymous else n); let ti ← dumpExpr t
+      let vi ← dumpExpr v; let bi2 ← dumpExpr b
+      pure ("EZ", s!"{ni} {ti} {vi} {bi2} {if nondep then 1 else 0}")
+    | .proj typeName idx x => do
+      let ni ← dumpName typeName; let xi ← dumpExpr x
+      pure ("EJ", s!"{ni} {idx} {xi}")
+    | .lit (.natVal n) => pure ("ELN", s!"{n}")
+    | .lit (.strVal s) => pure ("ELS", escape s)
+    | .mdata _ x => do
+      let xi ← dumpExpr x
+      pure ("EM", s!"{xi}")
+    | _ => throw (IO.userError s!"liexport: nonkernel expr {e.ctorName}")
+  let s ← get
+  if ctx.closedIdentity then
+    let row := (tag, fields)
+    if let some i := s.identityExprRows[row]? then
+      modify fun st => { st with exactExprs := st.exactExprs.map (fun (table : ExprStructMap Nat) => table.insert ⟨e⟩ i) }
+      return i
+    let i := s.identityExprRows.size
+    set { s with
+      identityExprRows := s.identityExprRows.insert row i
+      exactExprs := s.exactExprs.map (fun (table : ExprStructMap Nat) => table.insert ⟨e⟩ i) }
+    emit s!"{i} #{tag} {fields}"
+    return i
+  let i ← modifyGet fun st =>
+    match st.exactExprs with
+    | some table =>
+      let i := table.size
+      (i, { st with exactExprs := some (table.insert ⟨e⟩ i) })
+    | none =>
+      let i := st.visitedExprs.size
+      (i, { st with visitedExprs := st.visitedExprs.insert e i })
+  emit s!"{i} #{tag} {fields}"
+  return i
+/-- Compiler-stage auxiliary names (`._cstage1`, `._cstage2`, `._unsafe_rec`) operate on
+erased LCNF types (e.g. `UInt8` in place of `Bool`) and are not kernel declarations
+(Touchstone T0 finding F-001). -/
+def isCompilerInternalName : Name → Bool
+  | .anonymous => false
+  | .str p s => s.startsWith "_cstage" || s == "_unsafe_rec" || isCompilerInternalName p
+  | .num p _ => isCompilerInternalName p
+
+/-- Internal/private details and compiler-stage auxiliaries are not exported. -/
+def shouldExport (env : Environment) (n : Name) : Bool :=
+  !isPrivateName n && !n.isInternal && !isExtern env n && !isCompilerInternalName n
+
+/-- `<k> <up…>` — level-param count + interned name indices. -/
+def dumpLevelParams (ups : List Name) : M String := do
+  let is ← ups.mapM dumpName
+  return s!"{ups.length}{is.foldl (fun a i => s!"{a} {i}") ""}"
+
+/-- `<m> <all…>` — mutual-group member name indices. -/
+def dumpAll (ns : List Name) : M String := do
+  let is ← ns.mapM dumpName
+  return s!"{ns.length}{is.foldl (fun a i => s!"{a} {i}") ""}"
+
+private def unsafeBit (b : Bool) : String := if b then "1" else "0"
+
+private def hintTok : ReducibilityHints → String
+  | .opaque => "o" | .abbrev => "a" | .regular h => s!"r{h}"
+
+private def safetyCode : DefinitionSafety → Nat
+  | .safe => 0 | .unsafe => 1 | .partial => 2
+
+/-- Export one non-inductive declaration record (format §6). -/
+partial def exportPlain (ci : ConstantInfo) : M Unit := do
+  let ni ← dumpName ci.name
+  let ups ← dumpLevelParams ci.levelParams
+  let ty ← dumpExpr ci.type
+  match ci with
+  | .axiomInfo v =>
+    emit s!"#AX {ni} {ups} {ty} {unsafeBit v.isUnsafe}"
+  | .defnInfo v => do
+    let vi ← dumpExpr v.value
+    let al ← dumpAll v.all
+    emit s!"#DEF {ni} {ups} {ty} {vi} {hintTok v.hints} {safetyCode v.safety} {al}"
+  | .thmInfo v => do
+    let vi ← dumpExpr v.value
+    let al ← dumpAll v.all
+    emit s!"#THM {ni} {ups} {ty} {vi} {al}"
+  | .opaqueInfo v => do
+    let vi ← dumpExpr v.value
+    let al ← dumpAll v.all
+    emit s!"#OPA {ni} {ups} {ty} {vi} {unsafeBit v.isUnsafe} {al}"
+  | .quotInfo v =>
+    let k := match v.kind with
+      | .type => 0 | .ctor => 1 | .lift => 2 | .ind => 3
+    emit s!"#QUOT {ni} {ups} {ty} {k}"
+  | _ => unreachable!
+  pure ()
+
+/-- Emit `#ITY` for one inductive (§7). -/
+partial def exportIty (iv : InductiveVal) : M Unit := do
+  let ni ← dumpName iv.name
+  let ups ← dumpLevelParams iv.levelParams
+  let ty ← dumpExpr iv.type
+  let al ← dumpAll iv.all
+  let cis ← iv.ctors.mapM dumpName
+  let cs := s!"{iv.ctors.length}{cis.foldl (fun a i => s!"{a} {i}") ""}"
+  emit s!"#ITY {ni} {ups} {ty} {iv.numParams} {iv.numIndices} {iv.numNested} {unsafeBit iv.isRec} {unsafeBit iv.isUnsafe} {unsafeBit iv.isReflexive} {al} {cs}"
+
+/-- Emit `#ICT` for one constructor (§7). -/
+partial def exportIct (cv : ConstructorVal) : M Unit := do
+  let ni ← dumpName cv.name
+  let ups ← dumpLevelParams cv.levelParams
+  let ty ← dumpExpr cv.type
+  let ind ← dumpName cv.induct
+  emit s!"#ICT {ni} {ups} {ty} {ind} {cv.cidx} {cv.numParams} {cv.numFields} {unsafeBit cv.isUnsafe}"
+
+/-- Emit `#IRC` for one recursor (§7). -/
+partial def exportIrc (rv : RecursorVal) : M Unit := do
+  let ni ← dumpName rv.name
+  let ups ← dumpLevelParams rv.levelParams
+  let ty ← dumpExpr rv.type
+  let al ← dumpAll rv.all
+  let nrules := rv.rules.length
+  let mut rs := ""
+  for r in rv.rules do
+    let cni ← dumpName r.ctor
+    let ri ← dumpExpr r.rhs
+    rs := s!"{rs} {cni} {r.nfields} {ri}"
+  emit s!"#IRC {ni} {ups} {ty} {rv.numParams} {rv.numIndices} {rv.numMotives} {rv.numMinors} {unsafeBit rv.k} {unsafeBit rv.isUnsafe} {al} {nrules}{rs}"
+
+/-- Emit `#INDG` block for a mutual inductive group (§7). -/
+partial def exportIndGroup (iv : InductiveVal) : M Unit := do
+  let env := (← read).env
+  let inducts := iv.all.filterMap fun n =>
+    match env.find? n with | some (.inductInfo v) => some v | _ => none
+  let ctors := inducts.foldr (fun v a =>
+    v.ctors.foldr (fun cn acc =>
+      match env.find? cn with | some (.ctorInfo cv) => cv :: acc | _ => acc) a) []
+  let mut recSeen : NameSet := {}
+  let mut recs : List RecursorVal := []
+  for ind in iv.all do
+    if let some rs := (← get).recursorMap.find? ind then
+      for rn in rs.toList do
+        if !recSeen.contains rn then
+          recSeen := recSeen.insert rn
+          if let some (.recInfo rv) := env.find? rn then recs := rv :: recs
+  let srecs := recs.toArray.qsort (fun a b => a.name.toString < b.name.toString) |>.toList
+  emit s!"#INDG {inducts.length} {ctors.length} {srecs.length}"
+  inducts.forM exportIty
+  ctors.forM exportIct
+  srecs.forM exportIrc
+
+/-- Export one declaration by name; inductive groups/ctors/recs are
+emitted as a unit, deduplicated via `visitedConstants`. Every cone
+member is emitted — including internal/private decls — because `#EC`
+refs must resolve inside the export (format §5); `shouldExport` filters
+root selection only, never cone emission. -/
+partial def exportDecl (n : Name) : M Unit := do
+  let env := (← read).env
+  if (← get).visitedConstants.contains n then return
+  let some ci := env.find? n
+    | throw (IO.userError s!"liexport: unknown decl {n}")
+  match ci with
+  | .inductInfo iv =>
+    for m in iv.all do
+      modify fun s => { s with visitedConstants := s.visitedConstants.insert m }
+      if let some rs := (← get).recursorMap.find? m then
+        for v in rs.toList do
+          modify fun s => { s with visitedConstants := s.visitedConstants.insert v }
+    exportIndGroup iv
+  | .ctorInfo cv => exportDecl cv.induct
+  | .recInfo _ => pure ()
+  | _ =>
+    modify fun s => { s with visitedConstants := s.visitedConstants.insert n }
+    exportPlain ci
+
+/-- Primitive constants required to lower/typecheck `.lit (.natVal _)` (Touchstone T0 F-002). -/
+def natLitPrimitives : List Name :=
+  [`Nat, `Nat.zero, `Nat.succ]
+
+/-- Primitive constants required to lower/typecheck `.lit (.strVal _)` across Lean 4.14 (`String.mk`)
+and Lean 4.35 (`String.ofList`) plus `Char.ofNat` (Touchstone T0 F-002). -/
+def strLitPrimitives (env : Environment) : List Name :=
+  let base := [`String, `String.mk, `List, `List.nil, `List.cons, `Char, `Char.ofNat, `Nat, `Nat.zero, `Nat.succ]
+  if env.contains `String.ofList then base ++ [`String.ofList] else base
+
+/-- Constant references inside an expression (incl. proj type names and literal-implied primitives). -/
+partial def constsOf (env : Environment) (e : Expr) (acc : NameSet)
+    (kernelOnly : Bool := false) : NameSet :=
+  let scan := fun e acc => constsOf env e acc kernelOnly
+  match e with
+  | .const n _ => acc.insert n
+  | .app f a => scan a (scan f acc)
+  | .lam _ t b _ | .forallE _ t b _ => scan b (scan t acc)
+  | .letE _ t v b _ => scan b (scan v (scan t acc))
+  | .mdata _ x => scan x acc
+  | .proj tn _ x =>
+      let acc := acc.insert tn
+      let acc := if kernelOnly then acc else match env.find? (mkRecName tn) with
+        | some (.recInfo rec) =>
+            let cases := mkCasesOnName tn
+            if (rec.numMotives != 1 || rec.numMinors != 1) && env.contains cases then
+              acc.insert cases
+            else acc
+        | _ => acc
+      scan x acc
+  | .lit (.natVal _) =>
+      if kernelOnly then acc.insert `Nat else natLitPrimitives.foldl (fun a n => a.insert n) acc
+  | .lit (.strVal _) =>
+      if kernelOnly then acc.insert `String else (strLitPrimitives env).foldl (fun a n => a.insert n) acc
+  | _ => acc
+
+/-- Names a declaration record's `all` list and inductive group must resolve. -/
+def groupNames (ci : ConstantInfo) (recMap : NameMap NameSet) : List Name :=
+  match ci with
+  | .inductInfo iv =>
+    let recs := iv.all.foldl (fun a n =>
+      match recMap.find? n with
+      | some rs => Id.run do
+        let mut acc := a
+        for r in rs do
+          acc := r :: acc
+        return acc
+      | none => a) []
+    iv.all ++ iv.ctors ++ recs
+  | .defnInfo v => v.all
+  | .thmInfo v => v.all
+  | .opaqueInfo v => v.all
+  | .recInfo rv => rv.all
+  | _ => []
+
+/-- References needed by a record's types, bodies and recursor rules. -/
+def orderingRefsOf (env : Environment) (ci : ConstantInfo) (acc : NameSet)
+    (kernelOnly : Bool := false) : NameSet :=
+  let acc := constsOf env ci.type acc kernelOnly
+  match ci with
+  | .defnInfo v => constsOf env v.value acc kernelOnly
+  | .thmInfo v => constsOf env v.value acc kernelOnly
+  | .opaqueInfo v => constsOf env v.value acc kernelOnly
+  | .recInfo rv => rv.rules.foldl (fun a r => constsOf env r.rhs (a.insert r.ctor) kernelOnly) acc
+  | _ => acc
+
+/-- The `all` lists must resolve in the cone even when the body does not use
+the other members. Only expression and rule references constrain record order. -/
+def refsOf (env : Environment) (ci : ConstantInfo) (acc : NameSet)
+    (kernelOnly : Bool := false) : NameSet :=
+  let acc := orderingRefsOf env ci acc kernelOnly
+  let members := match ci with
+    | .defnInfo v => v.all
+    | .thmInfo v => v.all
+    | .opaqueInfo v => v.all
+    | .inductInfo v => v.all ++ v.ctors
+    | .recInfo v => v.all
+    | _ => []
+  members.foldl (fun a n => a.insert n) acc
+
+namespace ClosedIdentity
+
+/-- A block's internal constructor edges use the kernel's order and names. -/
+private structure Node where
+  members : List ConstantInfo
+  refs : List Name
+
+def nameKey : Name → Array Json
+  | .anonymous => #[]
+  | .str p s => (nameKey p).push (toJson s)
+  | .num p n => (nameKey p).push (toJson n)
+
+private def key (n : Name) : String := (Json.arr (nameKey n)).compress
+
+def sortedNames (names : List Name) : List Name :=
+  names.mergeSort (fun a b => key a <= key b)
+
+private def getDecl (lookup : Name → Option ConstantInfo) (n : Name) : IO ConstantInfo :=
+  match lookup n with
+  | some ci => pure ci
+  | none => throw (IO.userError s!"[closed_identity_missing] {n}")
+
+private def owner (lookup : Name → Option ConstantInfo) (n : Name) : IO Name := do
+  let ci ← getDecl lookup n
+  let ci ← match ci with
+    | .ctorInfo cv => getDecl lookup cv.induct
+    | _ => pure ci
+  if let .inductInfo iv := ci then
+    let some first := iv.all.head? | throw (IO.userError s!"[closed_identity_block] {n}")
+    return first
+  return ci.name
+
+private def blockMembers (lookup : Name → Option ConstantInfo) (iv : InductiveVal) :
+    IO (List ConstantInfo) := do
+  let mut types := []
+  let mut ctors := []
+  for n in iv.all do
+    let .inductInfo t ← getDecl lookup n | throw (IO.userError s!"[closed_identity_block] {n}")
+    unless t.all == iv.all && t.levelParams == iv.levelParams && t.numParams == iv.numParams do
+      throw (IO.userError s!"[closed_identity_block] {n}")
+    types := .inductInfo t :: types
+    let mut i := 0
+    for c in t.ctors do
+      let .ctorInfo cv ← getDecl lookup c | throw (IO.userError s!"[closed_identity_ctor] {c}")
+      unless cv.induct == n && cv.cidx == i && cv.numParams == t.numParams do
+        throw (IO.userError s!"[closed_identity_ctor] {c}")
+      ctors := .ctorInfo cv :: ctors
+      i := i + 1
+  return types.reverse ++ ctors.reverse
+
+private def blockCtorIndex (lookup : Name → Option ConstantInfo) (cv : ConstructorVal) : IO Nat := do
+  let .inductInfo iv ← getDecl lookup cv.induct
+    | throw (IO.userError s!"[closed_identity_block] {cv.induct}")
+  let mut preceding := 0
+  for n in iv.all do
+    if n == cv.induct then return preceding + cv.cidx
+    let .inductInfo member ← getDecl lookup n
+      | throw (IO.userError s!"[closed_identity_block] {n}")
+    preceding := preceding + member.ctors.length
+  throw (IO.userError s!"[closed_identity_ctor] {cv.name}")
+
+def preimage (kind : String) (canonical : ByteArray) : ByteArray :=
+  (s!"{kind} {canonical.size}".toUTF8.push 0) ++ canonical
+
+private def hash (path : System.FilePath) (kind : String) (canonical : ByteArray) : IO String := do
+  IO.FS.writeBinFile path (preimage kind canonical)
+  let result ← IO.Process.output { cmd := "sha256sum", args := #["--", path.toString] }
+  let q := (result.stdout.toList.take 64).foldl String.push ""
+  unless result.exitCode == 0 && q.length == 64 &&
+      q.toList.all (fun c => c.isDigit || ('a' <= c && c <= 'f')) do
+    throw (IO.userError "[closed_identity_hash]")
+  return q
+
+private def emitMember : ConstantInfo → M Unit
+  | .inductInfo v => exportIty v
+  | .ctorInfo v => exportIct v
+  | .recInfo v => exportIrc v
+  | .opaqueInfo v => do
+    let n ← dumpName v.name
+    let us ← dumpLevelParams v.levelParams
+    let ty ← dumpExpr v.type
+    emit s!"#OPAQUE-SIGNATURE {n} {us} {ty}"
+  | v => exportPlain v
+
+private def identityRefs (context : Environment) (ci : ConstantInfo) (acc : NameSet) : NameSet :=
+  match ci with
+  | .opaqueInfo v => constsOf context v.type acc (kernelOnly := true)
+  | _ => refsOf context ci acc (kernelOnly := true)
+
+private def recordBytes (context : Environment) (node : Node) (owners : NameMap Name)
+    (qs : NameMap String) (component : NameSet) : IO ByteArray :=
+  IO.FS.withTempFile fun handle path => do
+    IO.withStdout (IO.FS.Stream.ofHandle handle) (M.run context (do
+      emit s!"#CLOSED-DECL 1 {node.members.length} {node.refs.length}"
+      node.members.forM emitMember
+      for name in node.refs do
+        let n ← dumpName name
+        let o := (owners.find? name).getD name
+        if component.contains o then
+          emit s!"#LOCAL {n}"
+        else
+          let some q := qs.find? o | throw (IO.userError s!"[closed_identity_dependency] {name}")
+          emit s!"#REF {n} {q}") (exactExprs := true) (closedIdentity := true))
+    handle.flush
+    IO.FS.readBinFile path
+
+/-- Hash the reachable declaration graph in dependency order. Inductives and all
+their constructors share one node. Cyclic dependency components are encoded as
+ordered groups, with local references and external member q's. -/
+def compute (context : Environment) (lookup : Name → Option ConstantInfo)
+    (roots : List Name) : IO (NameMap String) := do
+  let mut owners : NameMap Name := {}
+  let mut nodes : NameMap Node := {}
+  let mut work := roots
+  repeat
+    let n :: rest := work | break
+    work := rest
+    if owners.contains n then continue
+    let o ← owner lookup n
+    owners := owners.insert n o
+    if nodes.contains o then continue
+    let ci ← getDecl lookup o
+    let members ← match ci with
+      | .inductInfo iv => blockMembers lookup iv
+      | _ => pure [ci]
+    for m in members do
+      owners := owners.insert m.name o
+    let refs := sortedNames (members.foldl (fun acc m => identityRefs context m acc) {}).toList
+    nodes := nodes.insert o ⟨members, refs⟩
+    work := refs ++ work
+  let successors := fun n => ((nodes.find? n).map (·.refs)).getD [] |>.map fun r =>
+    (owners.find? r).getD r
+  let order := Lean.SCC.scc (nodes.toList.map Prod.fst) successors
+  let qs ← IO.FS.withTempFile fun _ path => do
+    let mut qs : NameMap String := {}
+    for component in order do
+      let names := sortedNames component
+      let localNames := names.foldl (fun (s : NameSet) n => s.insert n) {}
+      let mut records := #[]
+      for name in names do
+        let some node := nodes.find? name | throw (IO.userError s!"[closed_identity_node] {name}")
+        records := records.push (← recordBytes context node owners qs localNames)
+      if let [name] := names then
+        let kind := match lookup name with
+          | some (.inductInfo _) => "lean-closed-block"
+          | some (.opaqueInfo _) => "lean-closed-opaque"
+          | _ => "lean-closed-decl"
+        qs := qs.insert name (← hash path kind records[0]!)
+      else
+        let mut group := s!"{records.size}\n".toUTF8
+        for bytes in records do
+          group := group ++ s!"{bytes.size}\n".toUTF8 ++ bytes
+        let groupQ ← hash path "lean-closed-group" group
+        for name in names do
+          qs := qs.insert name (← hash path "lean-closed-member" s!"{groupQ}\n{key name}".toUTF8)
+    return qs
+  let mut result : NameMap String := {}
+  for (member, o) in owners do
+    let some q := qs.find? o | throw (IO.userError s!"[closed_identity_node] {member}")
+    result := result.insert member q
+  return result
+
+def receiptKind : ConstantInfo → Option String
+  | .inductInfo _ => some "inductive"
+  | .ctorInfo _ => some "constructor"
+  | .defnInfo _ => some "definition"
+  | .opaqueInfo _ => some "opaque"
+  | .quotInfo _ => some "quotient"
+  | _ => none
+
+private def receiptRootCandidate (lookup : Name → Option ConstantInfo) (name : Name) :
+    Except Name Bool :=
+  match lookup name with
+  | some info => .ok (receiptKind info).isSome
+  | none => .error name
+
+def receiptRoots (lookup : Name → Option ConstantInfo) (names : List Name) :
+    Except Name (List Name) :=
+  names.filterM (receiptRootCandidate lookup)
+
+private theorem receiptRoot_mem_aux {lookup : Name → Option ConstantInfo} {name : Name}
+    {info : ConstantInfo} (found : lookup name = some info)
+    (eligible : (receiptKind info).isSome = true)
+    (names selected accepted : List Name) (present : name ∈ selected ∨ name ∈ names)
+    (filtered : List.filterAuxM (receiptRootCandidate lookup) names selected = .ok accepted) :
+    name ∈ accepted := by
+  induction names generalizing selected with
+  | nil =>
+    change Except.ok selected = Except.ok accepted at filtered
+    cases filtered
+    exact present.resolve_right (by simp)
+  | cons head rest ih =>
+    simp only [List.filterAuxM] at filtered
+    cases read : receiptRootCandidate lookup head with
+    | error missing => simp [read, Bind.bind, Except.bind] at filtered
+    | ok keep =>
+      apply ih _ _ (by simpa [read, Bind.bind, Except.bind] using filtered)
+      rcases present with chosen | current
+      · exact Or.inl (by cases keep <;> simp [chosen])
+      · rcases List.mem_cons.mp current with rfl | later
+        · have retained : keep = true := by
+            simpa [receiptRootCandidate, found, eligible] using read.symm
+          exact Or.inl (by simp [retained])
+        · exact Or.inr later
+
+theorem receiptRoot_mem {lookup : Name → Option ConstantInfo} {names roots : List Name}
+    {name : Name} {info : ConstantInfo} (present : name ∈ names)
+    (found : lookup name = some info) (eligible : (receiptKind info).isSome = true)
+    (filtered : receiptRoots lookup names = .ok roots) :
+    name ∈ sortedNames roots := by
+  apply List.mem_mergeSort.mpr
+  rw [receiptRoots, List.filterM] at filtered
+  cases h : List.filterAuxM (receiptRootCandidate lookup) names [] with
+  | error missing => simp [h, Bind.bind, Except.bind] at filtered
+  | ok rs =>
+    have eq : rs.reverse = roots := by
+      simpa only [h, Bind.bind, Except.bind, pure, Except.pure, Except.ok.injEq] using filtered
+    exact eq ▸ List.mem_reverse.mpr (receiptRoot_mem_aux found eligible names [] rs (Or.inr present) h)
+
+/-- Rows for the exported declarations. Their q's commit to the entire dependency
+graph, including the declarations that have no receipt row of their own. -/
+def writeReceipt (context : Environment) (lookup : Name → Option ConstantInfo)
+    (names : List Name) (path : System.FilePath) : IO Unit := do
+  let roots ← match receiptRoots lookup names with
+    | .ok roots => pure roots
+    | .error name => throw (IO.userError s!"[closed_identity_missing] {name}")
+  let qs ← compute context lookup roots
+  IO.FS.withFile path .write fun out => do
+    out.putStrLn "name_key\tkind\tclosed_q\tconstructor_index"
+    for name in sortedNames roots do
+      let some q := qs.find? name | throw (IO.userError s!"[closed_identity_node] {name}")
+      let ci ← getDecl lookup name
+      let some kind := receiptKind ci | throw (IO.userError s!"[closed_identity_kind] {name}")
+      let index ← match ci with
+        | .ctorInfo v => pure (toString (← blockCtorIndex lookup v))
+        | _ => pure "-"
+      out.putStrLn s!"{key name}\t{kind}\t{q}\t{index}"
+
+end ClosedIdentity
+
+/-- Dependency cone of the roots: least ref-closed set containing them.
+Internal kernel decls ARE included (unlike the prefix pass) — the cone must be
+ref-closed or the decoder sees a dangling #EC (format §5) — whereas compiler-stage
+auxiliaries (`isCompilerInternalName`) are omitted (Touchstone T0 F-001). A decl whose
+type, value, or `all` list names a constant absent from the environment or a
+compiler-internal auxiliary cannot be emitted; it and anything that reaches it are
+dropped, same walk. -/
+def computeCone (env : Environment) (roots : List Name) : M NameSet := do
+  let recMap := (← get).recursorMap
+  -- Work-list, not `let rec`. The interpreter does not tail-call `go`, and a
+  -- closed Init cone (Nat/List/Decidable/…) is deeper than that stack. Same
+  -- front-push order as the recursive walk.
+  let mut work : List Name := roots.filter fun n => !isCompilerInternalName n
+  let mut seen : NameSet := {}
+  repeat
+    match work with
+    | [] => break
+    | n :: rest =>
+      work := rest
+      if !seen.contains n && !isCompilerInternalName n then
+        match env.find? n with
+        | none => pure ()
+        | some ci =>
+          seen := seen.insert n
+          if let .inductInfo iv := ci then
+            for m in iv.all do
+              if let some rs := recMap.find? m then
+                for rn in rs do
+                  work := rn :: work
+          for rn in refsOf env ci {} do
+            work := rn :: work
+  let mut refMap : NameMap NameSet := {}
+  let mut poison : NameSet := {}
+  for n in seen do
+    if isCompilerInternalName n then
+      poison := poison.insert n
+    else
+      match env.find? n with
+      | none => poison := poison.insert n
+      | some ci =>
+        let rs := refsOf env ci {}
+        refMap := refMap.insert n rs
+        let mut bad := false
+        for r in rs do
+          if isCompilerInternalName r then bad := true
+          else
+            match env.find? r with
+            | none => bad := true
+            | some _ => pure ()
+        if bad then poison := poison.insert n
+  let mut changed := true
+  repeat
+    if !changed then break
+    changed := false
+    for n in seen do
+      if !poison.contains n then
+        match env.find? n with
+        | none => pure ()
+        | some ci =>
+          let mut bad := false
+          for r in (refMap.find? n).getD {} do
+            if poison.contains r then bad := true
+          if !bad then
+            for g in groupNames ci recMap do
+              if poison.contains g || isCompilerInternalName g then bad := true
+          if bad then
+            poison := poison.insert n
+            changed := true
+  let mut out : NameSet := {}
+  let mut dropped := 0
+  for n in seen do
+    if poison.contains n then dropped := dropped + 1
+    else out := out.insert n
+  IO.eprintln s!"liexport: dropped {dropped} decls with refs absent from the environment"
+  return out
+
+/-- Verify before and after emission that `cone` contains no compiler-internal
+declarations and is closed under expression references, literal-implied primitive
+dependencies, and mutual/inductive group members (Touchstone T0 F-001 / F-002). -/
+def verifyConeCompleteness (env : Environment) (cone : NameSet) : M Unit := do
+  let recMap := (← get).recursorMap
+  for n in cone do
+    if isCompilerInternalName n then
+      throw (IO.userError s!"liexport: closure check failed: compiler-internal decl {n} in cone")
+    let some ci := env.find? n
+      | throw (IO.userError s!"liexport: closure check failed: cone decl {n} absent from environment")
+    for r in refsOf env ci {} do
+      if isCompilerInternalName r then
+        throw (IO.userError s!"liexport: closure check failed: {n} references compiler-internal {r}")
+      if !env.contains r then
+        throw (IO.userError s!"liexport: closure check failed: {n} references unknown constant {r}")
+      if !cone.contains r then
+        throw (IO.userError s!"liexport: closure check failed: {n} references {r} outside cone")
+    for g in groupNames ci recMap do
+      if isCompilerInternalName g then
+        throw (IO.userError s!"liexport: closure check failed: {n} group member {g} is compiler-internal")
+      if !env.contains g then
+        throw (IO.userError s!"liexport: closure check failed: {n} group member {g} absent from environment")
+      if !cone.contains g then
+        throw (IO.userError s!"liexport: closure check failed: {n} group member {g} outside cone")
+
+def verifyEmittedClosure (env : Environment) (cone : NameSet) : M Unit := do
+  let visited := (← get).visitedConstants
+  for n in cone do
+    let emitted := match env.find? n with
+      | some (.ctorInfo cv) => visited.contains cv.induct
+      | _ => visited.contains n
+    if !emitted then
+      throw (IO.userError s!"liexport: closure check failed: cone member {n} was not emitted")
+  for n in visited do
+    if !cone.contains n then
+      throw (IO.userError s!"liexport: closure check failed: emitted member {n} was outside cone")
+
+/-- Order the records of a verified closed cone. All names emitted by one
+`#INDG` share its first inductive name as representative. -/
+def dependencyOrder (env : Environment) (cone : NameSet) : M (List Name) := do
+  let recMap := (← get).recursorMap
+  let mut owners : NameMap Name := {}
+  for n in cone do
+    if let some (.inductInfo iv) := env.find? n then
+      let some owner := iv.all.head? |
+        throw (IO.userError s!"liexport: empty inductive group for {n}")
+      for member in groupNames (.inductInfo iv) recMap do
+        if let some previous := owners.find? member then
+          if previous != owner then
+            throw (IO.userError s!"liexport: multiple record owners for {member}")
+        owners := owners.insert member owner
+  let ownerOf := fun n => (owners.find? n).getD n
+  let mut graph : NameMap NameSet := {}
+  let mut vertices := []
+  for n in cone do
+    let some ci := env.find? n |
+      throw (IO.userError s!"liexport: no declaration for {n}")
+    let owner := ownerOf n
+    if !graph.contains owner then vertices := owner :: vertices
+    let mut deps := (graph.find? owner).getD {}
+    for ref in orderingRefsOf env ci {} do
+      let prerequisite := ownerOf ref
+      if prerequisite == owner then
+        if !owners.contains n then
+          throw (IO.userError s!"liexport: cyclic record dependencies: [{n}]")
+      else
+        deps := deps.insert prerequisite
+    graph := graph.insert owner deps
+  let dependencies := fun n => ((graph.find? n).getD {}).toList
+  let mut visited : NameSet := {}
+  let mut reverseOrder := []
+  for component in Lean.SCC.scc vertices.reverse dependencies do
+    let [n] := component |
+      throw (IO.userError s!"liexport: cyclic record dependencies: {component}")
+    for dep in dependencies n do
+      if !visited.contains dep then
+        throw (IO.userError s!"liexport: {n} ordered before dependency {dep}")
+    visited := visited.insert n
+    reverseOrder := n :: reverseOrder
+  return reverseOrder.reverse
+
+def exportCone (env : Environment) (cone : NameSet) (legacyOrder : Bool := false) : M Unit := do
+  verifyConeCompleteness env cone
+  let order ← if legacyOrder then
+    pure (env.constants.toList.filterMap fun (n, _) => if cone.contains n then some n else none)
+  else dependencyOrder env cone
+  emit s!"#META residua-liexport liexport1 1.1 {Lean.githash} {Lean.versionString}"
+  order.forM exportDecl
+  verifyEmittedClosure env cone
+
+private def toName (s : String) : Name := s.toName
+
+/-- Parse `[--module <m> ...] [--prefix <p> ...] [<name> ...]`. -/
+def parseArgs (args : List String) : List String × List String × List Name :=
+  let rec go (mods prefs : List String) (roots : List Name) : List String → List String × List String × List Name
+    | [] => (mods, prefs, roots)
+    | "--prefix" :: p :: rest => go mods (prefs ++ [p]) roots rest
+    | "--module" :: m :: rest => go (mods ++ [m]) prefs roots rest
+    | n :: rest => go mods prefs (roots ++ [toName n]) rest
+  go [] [] [] args
+
+def main (args : List String) : IO UInt32 := do
+  let expandOutParam := args.contains "--expand-out-param"
+  let (modToks, prefToks, roots) := parseArgs (args.filter (· != "--expand-out-param"))
+  if roots.isEmpty && prefToks.isEmpty then
+    IO.eprintln "liexport: no roots or prefixes given; refusing (no full-env dump)"
+    return 1
+  let mods := if modToks.isEmpty then [`Init] else modToks.map toName
+  initSearchPath (← findSysroot)
+  let env ← importModules (mods.toArray.map fun m => { module := m }) {}
+  let mut rootList := roots.filter fun n => !isCompilerInternalName n
+  for (n, _) in env.constants do
+    if shouldExport env n && prefToks.any fun p => (toName p).isPrefixOf n then
+      rootList := n :: rootList
+  M.run env (expandOutParam := expandOutParam) do
+    initState env
+    let cone ← computeCone env rootList
+    exportCone env cone
+    let ndecl := (← get).visitedConstants.size
+    IO.eprintln s!"liexport: {ndecl} decls, {(← get).visitedNames.size - 1} names, {(← get).visitedExprs.size} exprs"
+  return 0
+
+end Liexport
+
+/-- `lean --run` entry point. -/
+def main (args : List String) : IO UInt32 := Liexport.main args

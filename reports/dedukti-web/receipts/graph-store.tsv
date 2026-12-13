@@ -1,0 +1,22 @@
+fact	value
+library_q	7e5d25686e1cd35d7168e1c723d3ba906b14a691eebb0189ef9deeeeb77c040c
+tool_q	471c70ed3269238411f867e4383fa4c77a14da969d447476cd2e5deab45d8ecb
+incumbent	22506a7bc752d360df8137eced2b0e4b52071a93
+whole_ingest_ms	80062823
+edits_linux_replay	mstnf-s4-edits-20261129-060649-20059
+withdrawal_job	graft-store-withdraw-codegen-20261211-045746-70771
+controls_job	graft-store-controls-20261211-052415-84820
+withdrawal_result_compared	saved output and part 128 revision, final oracle field corrected from 5 to 4
+whole_occurrences	7719765
+whole_statements	1041624
+whole_edges	1188117
+ordered_parts	128/128
+incremental_fresh_edits	7/7
+planted_refusals	7/7
+gmap_10000_keys	two profiles, three orders, same roots
+differential	38972 rules per cut, Lean = Python = Soufflé, 34199 -> 30189
+whole_insert	62 ms, 42 new gnodes, equal Fresh
+whole_withdraw	611 ms, 80 gnodes read, 0 new gnodes, one head lost, equal Fresh
+restored_revision_q	6122bb147ef47c74e6251097d810dd484cfc3161c4633e3d154c67271f61a580
+whole_database_bytes	1287315456
+whole_bytes_per_edge	1083

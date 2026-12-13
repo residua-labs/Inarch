@@ -1,0 +1,15 @@
+#!/bin/sh
+# provenance: ours (searched: reports/dedukti-web; DEDUKTI-CLOSE-0 entry point)
+set -eu
+
+if [ "$#" -gt 1 ]; then
+  printf 'usage: dk-close [commit]\n' >&2
+  exit 2
+fi
+
+sha=$(git rev-parse --verify --end-of-options "${1:-HEAD}^{commit}")
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT HUP INT TERM
+
+git --no-replace-objects cat-file blob "$sha:reports/dedukti-web/CheckClosure.lean" >"$scratch/CheckClosure.lean"
+lean --run "$scratch/CheckClosure.lean" "$sha"

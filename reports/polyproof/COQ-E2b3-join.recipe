@@ -1,0 +1,448 @@
+#!/bin/sh
+# provenance: COQ-RSX-0 E2b3 via reports/polyproof/coq-e2b-join.recipe with per-declaration target_q conservation and axiom closures
+set -eu
+export LC_ALL=C
+
+export_dir=${1:?pass the frozen export directory}
+out=${2:?pass the module-receipt directory}
+prev_targets=${3:-}
+test "$#" -le 3
+
+q() {
+  digest=$(sha256sum < "$1")
+  printf '%s\n' "${digest%% *}"
+}
+
+stage=$(mktemp -d "$out/.join3.XXXXXXXX")
+cleanup() {
+  rm -f "$stage/class-table.tsv" "$stage/classes.unsorted" "$stage/classes.tsv" \
+    "$stage/module-table.tsv" "$stage/summary.tsv" "$stage/admitted-targets.tsv"
+  rmdir "$stage"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+awk -F '\t' -v producer="$export_dir" -v out="$out" -v stage="$stage" \
+  -v prev_targets="$prev_targets" \
+  -v modules_q="$(q "$export_dir/modules.tsv")" \
+  -v dependencies_q="$(q "$export_dir/dependencies.tsv")" \
+  -v manifest_q="$(q "$export_dir/export.sha256")" '
+function fail(message) {
+  print "COQ-E2b3-join: " message | "cat >&2"
+  close("cat >&2")
+  exit 1
+}
+function natural(value) { return value ~ /^[0-9]+$/ }
+function digest(value) { return length(value) == 64 && value !~ /[^0-9a-f]/ }
+function same_q(a, b) { return ("q:" a) == ("q:" b) }
+function failed(value) { return natural(value) && value != 0 }
+function named_class(value) { return value != "" && value != "-" }
+function header(path, expected,    line) {
+  if ((getline line < path) != 1 || line != expected) fail("invalid header in " path)
+}
+function read_modules(path,    line, cells, result, m, stem, home) {
+  header(path, "order\tmodule\tvo_q\tstatus\trc\tdk\tdk_q\tlog\tlog_q\tmessage")
+  while ((result = (getline line < path)) > 0) {
+    if (split(line, cells, FS) != 10) fail("invalid producer module row")
+    m = cells[2]
+    stem = m; gsub(/[._]/, "__", stem)
+    home = stem; gsub(/__/, ".", home)
+    if (cells[1] != ++modules || m !~ /^Coq\.[A-Za-z0-9_.]+$/ ||
+        m in order || stem in stems || home in homes || !digest(cells[3]) || !digest(cells[9]))
+      fail("invalid producer identity for " m)
+    module_at[modules] = m
+    order[m] = modules
+    stems[stem] = m
+    homes[home] = m
+    stem_of[m] = stem
+    home_of[m] = home
+    vo_q[m] = cells[3]
+    producer_status[m] = cells[4]
+    producer_rc[m] = cells[5]
+    dk_path[m] = cells[6]
+    dk_q[m] = cells[7]
+    producer_log_q[m] = cells[9]
+    producer_message[m] = cells[10]
+    if (cells[4] == "exported") {
+      if (cells[5] != "0" || cells[6] != "export/" stem ".dk" || !digest(cells[7]))
+        fail("invalid produced .dk identity for " m)
+      exported++
+    } else {
+      if (cells[4] !~ /^(coqine_refused|coq_load_refused|producer_limit)$/ ||
+          !failed(cells[5]) || cells[6] != "-" || cells[7] != "-")
+        fail("invalid producer refusal for " m)
+      producer_count[cells[4]]++
+    }
+  }
+  if (result < 0 || modules == 0) fail("empty or unreadable producer module list")
+  close(path)
+}
+function read_dependencies(path,    line, cells, result, m, d) {
+  header(path, "module\tdependency")
+  while ((result = (getline line < path)) > 0) {
+    if (split(line, cells, FS) != 2) fail("invalid producer dependency row")
+    m = cells[1]; d = cells[2]
+    if (!(m in order) || !(d in order) || order[d] >= order[m] || (m,d) in imports)
+      fail("invalid producer dependency " m " -> " d)
+    imports[m,d] = 1
+  }
+  if (result < 0) fail("unreadable producer dependencies")
+  close(path)
+}
+function read_prev_targets(path,    line, cells, result, key) {
+  if (path == "") return
+  header(path, "module\trow\tdeclaration\tdeclaration_q\tcandidate_target\ttarget_q\taxioms")
+  while ((result = (getline line < path)) > 0) {
+    if (split(line, cells, FS) != 7 || !natural(cells[2]) || !digest(cells[4]) || !digest(cells[6]))
+      fail("invalid previous admitted target row: " line)
+    key = cells[1] SUBSEP cells[2]
+    if (key in prev_target_q) fail("duplicate previous admitted target key: " cells[1] ":" cells[2])
+    prev_decl_q[key] = cells[4]
+    prev_cand[key] = cells[5]
+    prev_target_q[key] = cells[6]
+    prev_count++
+  }
+  if (result < 0) fail("unreadable previous admitted targets: " path)
+  close(path)
+}
+function read_check(m, path,    line, extra, cells, result, status, rc1, rc2) {
+  result = (getline line < path)
+  if (result < 0) fail("missing terminal module receipt for " m)
+  if (result != 1 || line != check_header || (getline line < path) != 1 ||
+      (getline extra < path) != 0 || split(line, cells, FS) != 39)
+    fail("invalid checker receipt in " path)
+  close(path)
+  if (cells[1] != order[m] || cells[2] != m || !same_q(cells[6], dk_q[m]) ||
+      cells[29] != producer_rc[m] || !same_q(cells[30], producer_log_q[m]))
+    fail("checker receipt does not match producer for " m)
+  check_row[m] = line
+  status = module_status[m] = cells[3]
+  module_class[m] = cells[4]
+  module_detail[m] = cells[31]
+  if (producer_status[m] != "exported") {
+    if (status != producer_status[m] || cells[12] != "-") fail("invalid producer refusal receipt for " m)
+    return
+  }
+  receipts++
+  module_count[status]++
+  if (!natural(cells[5])) fail("missing source bytes for " m)
+  source_bytes += cells[5]
+  rc1 = cells[8]; rc2 = cells[9]
+  if (cells[32] != "0" || !natural(cells[12])) fail("source inventory missing for " m)
+  expected_sources[m] = cells[12] + 0
+  if (status == "dual_checked") {
+    if (rc1 != "0" || rc2 != "0" || !natural(cells[10]) || cells[10] == "0")
+      fail("invalid dual admission for " m)
+    expected_candidates[m] = cells[10] + 0
+    return
+  }
+  if (status == "no_candidates") {
+    if (cells[10] != "0" || rc1 != "-" || rc2 != "-") fail("invalid empty candidate receipt for " m)
+    expected_candidates[m] = 0
+    return
+  }
+  fail("unexpected non-dual module outcome for " m ": " status)
+}
+function read_module_targets(m, path,    line, cells, result) {
+  header(path, "row\tcandidate_target\ttarget_q")
+  while ((result = (getline line < path)) > 0) {
+    if (split(line, cells, FS) != 3 || !natural(cells[1]) || !named_class(cells[2]) || !digest(cells[3]))
+      fail("invalid targets.tsv row in " m ": " line)
+    mod_target_cand[m, cells[1]+0] = cells[2]
+    mod_target_q[m, cells[1]+0] = cells[3]
+  }
+  if (result < 0) fail("missing targets.tsv for " m)
+  close(path)
+}
+function check_axioms_list(m, row, raw,    n, arr, k, ax) {
+  if (raw == "") return ""
+  n = split(raw, arr, ",")
+  for (k = 1; k <= n; k++) {
+    ax = arr[k]
+    if (ax != "propext" && ax != "Quot.sound" && ax != "Classical.choice")
+      fail("disallowed axiom " ax " at " m ":" row)
+    if (ax == "propext") has_propext[m, row] = 1
+    if (ax == "Quot.sound") has_quot[m, row] = 1
+    if (ax == "Classical.choice") has_choice[m, row] = 1
+  }
+  return raw
+}
+function read_module_axioms(m, path,    line, cells, result, r) {
+  header(path, "row\ttarget\tclosure")
+  while ((result = (getline line < path)) > 0) {
+    if (split(line, cells, FS) != 3 || !natural(cells[1]) || !named_class(cells[2]))
+      fail("invalid axioms.tsv row in " m ": " line)
+    r = cells[1] + 0
+    mod_axioms[m, r] = check_axioms_list(m, r, cells[3])
+    mod_has_axiom_row[m, r] = 1
+  }
+  if (result < 0) fail("missing axioms.tsv for " m)
+  close(path)
+}
+function read_rows(m, inventory, translation,    row, candidates, line, cells, identity, result, i, target, key, tq, axs) {
+  header(inventory, inventory_header)
+  header(translation, translation_header)
+  first_row[m] = total + 1
+  while ((result = (getline line < inventory)) > 0) {
+    row++
+    if (split(line, identity, FS) != 6 || identity[1] != row || identity[2] != stem_of[m] ||
+        !length(identity[3]) || !natural(identity[4]) || identity[4] == "0" ||
+        !digest(identity[5]) || !named_class(identity[6]))
+      fail("invalid source row at " m ":" row)
+    i = ++total
+    source_module[i] = m
+    row_in_mod[i] = row
+    source_bytes_of[i] = identity[4] + 0
+    declaration[i] = identity[3]
+    declaration_q[i] = identity[5]
+    target = identity[6]
+    if (target in actual) fail("duplicate declaration target " target)
+    actual[target] = i
+    if ((getline line < translation) != 1 || split(line, cells, FS) != 10)
+      fail("invalid translation columns at " m ":" row)
+    if (cells[1] != row || cells[2] != identity[2] || cells[3] != identity[3] ||
+        cells[4] != identity[4] || !same_q(cells[9], identity[5]) ||
+        !natural(cells[5]) || cells[10] != identity[6])
+      fail("translation identity disagrees with source inventory at " m ":" row)
+    key = m SUBSEP row
+    if (cells[6] == "candidate") {
+      if (cells[7] != "-" || !named_class(cells[8]) || module_status[m] != "dual_checked")
+        fail("invalid candidate row at " m ":" row)
+      candidates++
+      tq = mod_target_q[m, row]
+      if (!digest(tq) || mod_target_cand[m, row] != cells[8])
+        fail("missing or mismatched target_q for admitted row " m ":" row)
+      if (!((m, row) in mod_has_axiom_row))
+        fail("missing axioms.tsv entry for admitted row " m ":" row)
+      axs = mod_axioms[m, row]
+      if (key in prev_target_q) {
+        if (!same_q(declaration_q[i], prev_decl_q[key]))
+          fail("declaration_q changed on previously admitted row " m ":" row)
+        if (!same_q(tq, prev_target_q[key]) || cells[8] != prev_cand[key])
+          fail("CONSERVATION REFUSAL: target_q changed on previously admitted row " m ":" row " (" declaration[i] ")")
+        conserved++
+      }
+      if (cells[8] != target && !(cells[8] in alias)) alias[cells[8]] = i
+      accepted[i] = 1
+      row_target_q[i] = tq
+      row_axioms[i] = axs
+      if (axs != "") {
+        admitted_with_axioms++
+        if (has_propext[m, row]) count_propext++
+        if (has_quot[m, row]) count_quot++
+        if (has_choice[m, row]) count_choice++
+      }
+      admitted++
+      admitted_in[m]++
+      print m, row, declaration[i], declaration_q[i], cells[8], tq, axs > admitted_targets
+    } else if (cells[6] == "class" && named_class(cells[7])) {
+      if (key in prev_target_q)
+        fail("CONSERVATION REFUSAL: previously admitted row regressed to class at " m ":" row " (" declaration[i] ")")
+      class_of[i] = cells[7]
+      if (cells[7] == "dependency") {
+        if (index(cells[8], "dependency: ") != 1 || length(cells[8]) <= 12)
+          fail("dependency refusal has no target at " m ":" row)
+        prefix[i] = substr(cells[8], 13)
+      }
+      row_target_q[i] = "-"
+      row_axioms[i] = "-"
+      named++
+      named_in[m]++
+    } else fail("invalid translation status at " m ":" row)
+  }
+  if (result < 0 || row + 0 != expected_sources[m]) fail("source denominator changed for " m)
+  if ((getline line < translation) != 0 || candidates + 0 != expected_candidates[m])
+    fail("translator coverage or candidate count changed for " m)
+  close(inventory)
+  close(translation)
+}
+function related(m, d) { return m == d || (m,d) in imports }
+function prefix_module(name,    base) {
+  base = name
+  while (sub(/\.[^.]+$/, "", base)) if (base in homes) return homes[base]
+  return ""
+}
+function prefix_row(name, m,    r, family) {
+  r = actual[name]
+  if (r && !accepted[r] && related(m, source_module[r])) return r
+  family = name
+  if (sub(/\.(casesOn|below|ibelow|brecOn|binductionOn|rec|rec_1|brecOn_1)$/, "", family)) {
+    r = actual[family]
+    if (r && !accepted[r] && related(m, source_module[r])) return r
+  }
+  r = alias[name]
+  if (r && !accepted[r] && related(m, source_module[r])) return r
+  return 0
+}
+function mark_roots(    i, parent, m, d) {
+  for (i = 1; i <= total; i++) {
+    if (accepted[i]) continue
+    if (prefix[i] == "" || prefix[i] == "-") {
+      root[i] = i
+      continue
+    }
+    m = source_module[i]
+    parent = prefix_row(prefix[i], m)
+    if (parent) {
+      edge[i] = parent
+      continue
+    }
+    d = prefix_module(prefix[i])
+    if (d != "" && related(m, d) && !(d in expected_candidates)) {
+      module_root[i] = d
+      class_of[i] = "module." module_status[d]
+    } else class_of[i] = "constant.admitted_prefix"
+    root[i] = i
+  }
+}
+function resolve(i,    j, size) {
+  j = i; size = 0
+  while (!root[j]) {
+    if (visiting[j] == i)
+      fail("declaration dependency cycle at " source_module[j] "." declaration[j] ": " prefix[j])
+    visiting[j] = i
+    chain[++size] = j
+    j = edge[j]
+  }
+  while (size) root[chain[size--]] = root[j]
+}
+function class_row(i,    r, kind, basis, relation) {
+  r = root[i]
+  kind = class_of[r]
+  affected[kind]++
+  relation = i == r && !(r in module_root) ? "direct" : "dependent"
+  if (relation == "direct") {
+    direct_count[kind]++
+    basis = smallest_root[kind]
+    if (!basis || source_bytes_of[i] < source_bytes_of[basis]) smallest_root[kind] = i
+  } else dependent_count[kind]++
+  basis = smallest_row[kind]
+  if (!basis || source_bytes_of[i] < source_bytes_of[basis]) smallest_row[kind] = i
+  return relation
+}
+function emit_rows(m, dir,    row, line, cells, result, i, r, status, kind, relation, basis, base_decl, base_q, path, cls, detail, target, us, candidate_target) {
+  path = dir "/translation.tsv"
+  header(path, translation_header)
+  while ((result = (getline line < path)) > 0) {
+    split(line, cells, FS)
+    i = first_row[m] + row++
+    status = "accepted"
+    kind = relation = basis = base_decl = base_q = "-"
+    if (!accepted[i]) {
+      status = "class"
+      r = root[i]
+      kind = class_of[r]
+      relation = class_row(i)
+      if (r in module_root) basis = module_root[r]
+      else {
+        basis = source_module[r]
+        base_decl = declaration[r]
+        base_q = declaration_q[r]
+      }
+    }
+    cls = cells[7]
+    detail = cells[6] == "class" ? cells[8] : "-"
+    target = cells[10]
+    us = cells[5]
+    candidate_target = cells[6] == "candidate" ? cells[8] : "-"
+    print order[m], m, dk_q[m], cells[1], declaration[i], source_bytes_of[i], declaration_q[i], \
+      row_target_q[i], row_axioms[i], status, kind, relation, basis, base_decl, base_q, \
+      (prefix[i] == "" ? "-" : prefix[i]), cls, detail, target, us, candidate_target > class_table
+  }
+  if (result < 0 || row + 0 != expected_sources[m]) fail("translation ledger changed during join for " m)
+  close(path)
+}
+function emit_module(m,    cells, count) {
+  split(check_row[m], cells, FS)
+  count = m in expected_sources ? expected_sources[m] : "-"
+  print order[m], m, vo_q[m], producer_status[m], producer_rc[m], dk_path[m], dk_q[m], producer_log_q[m], \
+    module_status[m], (module_class[m] == "" ? "-" : module_class[m]), \
+    (module_detail[m] == "" ? "-" : module_detail[m]), cells[5], count, cells[10], \
+    admitted_in[m]+0, named_in[m]+0, 0, cells[11], cells[7], cells[8], cells[9], \
+    cells[13], cells[14], cells[15], cells[16], cells[17], cells[18], cells[19], cells[20], \
+    cells[21], cells[22], cells[25], cells[27], cells[32], cells[33], cells[34], cells[35], cells[38], cells[39] > module_table
+}
+function metric(name, value) { print name, value > summary }
+BEGIN {
+  OFS = "\t"
+  read_modules(producer "/modules.tsv")
+  read_dependencies(producer "/dependencies.tsv")
+  read_prev_targets(prev_targets)
+  check_header = "order\tmodule\tstatus\tclass\tsource_bytes\tdk_q\ttranslation_rc\tcon_leche_rc\tlean4lean_rc\tcandidates\tblocked_dependency\tsource_rows\ttranslation_seconds\ttranslation_peak_bytes\tcon_leche_seconds\tcon_leche_peak_bytes\tlean4lean_seconds\tlean4lean_peak_bytes\ttranslation_q\tcandidates_q\tsnapshot_q\tpremises_q\ttranslate_log_q\ttranslate_time_q\tcon_leche_log_q\tcon_leche_time_q\tlean4lean_log_q\tlean4lean_time_q\tproducer_rc\tproducer_log_q\tdetail\tinventory_rc\tinventory_seconds\tinventory_peak_bytes\tinventory_q\tinventory_log_q\tinventory_time_q\tmissing_dependencies_q\tprefix_q"
+  inventory_header = "row\tmodule\tdeclaration\tbytes\tdeclaration_q\ttarget"
+  translation_header = "row\tmodule\tdeclaration\tbytes\tus_lower\tstatus\tclass\ttarget_or_detail\tdeclaration_q\ttarget"
+  class_table = stage "/class-table.tsv"
+  admitted_targets = stage "/admitted-targets.tsv"
+  module_table = stage "/module-table.tsv"
+  summary = stage "/summary.tsv"
+  classes = stage "/classes.unsorted"
+  print "module", "row", "declaration", "declaration_q", "candidate_target", "target_q", "axioms" > admitted_targets
+  for (number = 1; number <= modules; number++) {
+    m = module_at[number]
+    path = out "/" stem_of[m]
+    read_check(m, path "/check.tsv")
+    if (m in expected_sources) {
+      read_module_targets(m, path "/targets.tsv")
+      read_module_axioms(m, path "/axioms.tsv")
+      read_rows(m, path "/inventory.tsv", path "/translation.tsv")
+    }
+  }
+  if (prev_targets != "" && conserved + 0 != prev_count + 0)
+    fail("CONSERVATION REFUSAL: conserved " (conserved+0) " of " (prev_count+0) " previously admitted rows")
+  mark_roots()
+  for (i = 1; i <= total; i++) if (!accepted[i]) resolve(i)
+  print "order", "module", "dk_q", "row", "declaration", "bytes", "declaration_q", \
+    "target_q", "axioms", "status", "class", "relation", "root_module", "root_declaration", \
+    "root_declaration_q", "prefix_target", "translation_class", "detail", "target", "us_lower", "candidate_target" > class_table
+  print "order", "module", "vo_q", "producer_status", "producer_rc", "dk", "dk_q", "producer_log_q", \
+    "status", "class", "detail", "source_bytes", "source_rows", "candidates", "admitted", "named", \
+    "unchecked", "blocked_dependency", "translation_rc", "con_leche_rc", "lean4lean_rc", \
+    "translation_seconds", "translation_peak_bytes", "con_leche_seconds", "con_leche_peak_bytes", \
+    "lean4lean_seconds", "lean4lean_peak_bytes", "translation_q", "candidates_q", "snapshot_q", \
+    "premises_q", "con_leche_log_q", "lean4lean_log_q", "inventory_rc", "inventory_seconds", \
+    "inventory_peak_bytes", "inventory_q", "missing_dependencies_q", "prefix_q" > module_table
+  for (number = 1; number <= modules; number++) {
+    m = module_at[number]
+    emit_module(m)
+    if (m in expected_sources) emit_rows(m, out "/" stem_of[m])
+  }
+  printf "%s", "" > classes
+  for (kind in affected) {
+    i = smallest_row[kind]
+    r = smallest_root[kind]
+    print kind, affected[kind], direct_count[kind]+0, dependent_count[kind]+0, \
+      source_bytes_of[i], source_module[i], declaration[i], declaration_q[i], \
+      (r ? source_bytes_of[r] : "-"), (r ? source_module[r] : "-"), \
+      (r ? declaration[r] : "-"), (r ? declaration_q[r] : "-") > classes
+  }
+  metric("metric", "value")
+  metric("classification_complete", (receipts == exported && admitted + named == total)+0)
+  metric("modules_q", modules_q)
+  metric("dependencies_q", dependencies_q)
+  metric("export_manifest_q", manifest_q)
+  metric("modules", modules)
+  metric("exported_modules", exported+0)
+  metric("producer_coqine_refused", producer_count["coqine_refused"]+0)
+  metric("producer_limit", producer_count["producer_limit"]+0)
+  metric("declarations_with_rows", total+0)
+  metric("declarations_dual_admitted", admitted+0)
+  metric("declarations_named", named+0)
+  metric("declarations_unchecked", 0)
+  metric("declarations_conserved", conserved+0)
+  metric("declarations_with_axioms", admitted_with_axioms+0)
+  metric("rows_using_propext", count_propext+0)
+  metric("rows_using_quot_sound", count_quot+0)
+  metric("rows_using_classical_choice", count_choice+0)
+  if (admitted + named != total) fail("declaration partition is incomplete")
+  exit 0
+}'
+
+tab=$(printf '\t')
+{
+  printf 'class\taffected\tdirect\tdependent\tsmallest_bytes\tsmallest_module\tsmallest_declaration\tsmallest_q\tsmallest_root_bytes\tsmallest_root_module\tsmallest_root_declaration\tsmallest_root_q\n'
+  sort -t "$tab" -k2,2nr -k1,1 "$stage/classes.unsorted"
+} > "$stage/classes.tsv"
+for table in class-table classes module-table summary admitted-targets; do
+  mv "$stage/$table.tsv" "$out/$table.tsv"
+done
+cat "$out/summary.tsv"

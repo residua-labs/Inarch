@@ -1,0 +1,82 @@
+thm lem742 : q : El bool -> h1 : Prf q ->  Prf q := q : El bool => h1 : Prf q => h1.
+def term1_0 := x0 : El bool => x1 : El bool => x2 : El bool => (or x0 (or x1 x2)).
+lem741 : p : El bool -> h1 : Prf p ->  Prf p.
+def term1_1 := x0 : El bool => x1 : El bool => (or x0 x1).
+thm lem743 : q : El bool -> r : El bool -> p : El bool -> h1 : Prf p ->  Prf (term1_0 p q r) := q : El bool => r : El bool => p : El bool => h1 : Prf p => or_intro1 p (lem741 p h1) (term1_1 q r).
+thm lem744 : r : El bool -> q : El bool -> h1 : Prf q ->  Prf (term1_1 q r) := r : El bool => q : El bool => h1 : Prf q => or_intro1 q (lem742 q h1) r.
+thm lem745 : p : El bool -> r : El bool -> q : El bool -> h1 : Prf q ->  Prf (term1_0 p q r) := p : El bool => r : El bool => q : El bool => h1 : Prf q => or_intro2 p (term1_1 q r) (lem744 r q h1).
+lem739 : p : El bool -> q : El bool -> h1 : Prf (term1_1 p q) ->  Prf (term1_1 p q).
+thm lem746 : r : El bool -> p : El bool -> q : El bool -> h1 : Prf (term1_1 p q) ->  Prf (term1_0 p q r) := r : El bool => p : El bool => q : El bool => h1 : Prf (term1_1 p q) => or_elim p q (lem739 p q h1) (term1_0 p q r) (h0 : Prf p => (lem743 q r p h0)) (h0 : Prf q => (lem745 p r q h0)).
+lem740 : r : El bool -> h1 : Prf r ->  Prf r.
+thm lem747 : q : El bool -> r : El bool -> h1 : Prf r ->  Prf (term1_1 q r) := q : El bool => r : El bool => h1 : Prf r => or_intro2 q r (lem740 r h1).
+thm lem748 : p : El bool -> q : El bool -> r : El bool -> h1 : Prf r ->  Prf (term1_0 p q r) := p : El bool => q : El bool => r : El bool => h1 : Prf r => or_intro2 p (term1_1 q r) (lem747 q r h1).
+def term1_2 := x0 : El bool => x1 : El bool => x2 : El bool => (or (or x0 x1) x2).
+lem738 : p : El bool -> q : El bool -> r : El bool -> h1 : Prf (term1_2 p q r) ->  Prf (term1_2 p q r).
+thm lem749 : p : El bool -> q : El bool -> r : El bool -> h1 : Prf (term1_2 p q r) ->  Prf (term1_0 p q r) := p : El bool => q : El bool => r : El bool => h1 : Prf (term1_2 p q r) => or_elim (term1_1 p q) r (lem738 p q r h1) (term1_0 p q r) (h0 : Prf (term1_1 p q) => (lem746 r p q h0)) (h0 : Prf r => (lem748 p q r h0)).
+def term1_3 := x0 : El bool => x1 : El bool => x2 : El bool => (imp (or (or x0 x1) x2) (or x0 (or x1 x2))).
+thm lem750 : p : El bool -> q : El bool -> r : El bool ->  Prf (term1_3 p q r) := p : El bool => q : El bool => r : El bool => h0 : Prf (term1_2 p q r) => (lem749 p q r h0).
+thm lem751 : p : El bool -> q : El bool -> r : El bool -> h1 : Prf (term1_0 p q r) ->  Prf (term1_0 p q r) := p : El bool => q : El bool => r : El bool => h1 : Prf (term1_0 p q r) => h1.
+thm lem752 : p : El bool -> h1 : Prf p ->  Prf p := p : El bool => h1 : Prf p => h1.
+thm lem753 : q : El bool -> r : El bool -> h1 : Prf (term1_1 q r) ->  Prf (term1_1 q r) := q : El bool => r : El bool => h1 : Prf (term1_1 q r) => h1.
+thm lem754 : q : El bool -> p : El bool -> h1 : Prf p ->  Prf (term1_1 p q) := q : El bool => p : El bool => h1 : Prf p => or_intro1 p (lem752 p h1) q.
+thm lem755 : q : El bool -> r : El bool -> p : El bool -> h1 : Prf p ->  Prf (term1_2 p q r) := q : El bool => r : El bool => p : El bool => h1 : Prf p => or_intro1 (term1_1 p q) (lem754 q p h1) r.
+thm lem756 : q : El bool -> h1 : Prf q ->  Prf q := q : El bool => h1 : Prf q => h1.
+thm lem757 : r : El bool -> h1 : Prf r ->  Prf r := r : El bool => h1 : Prf r => h1.
+thm lem758 : p : El bool -> q : El bool -> h1 : Prf q ->  Prf (term1_1 p q) := p : El bool => q : El bool => h1 : Prf q => or_intro2 p q (lem756 q h1).
+thm lem759 : p : El bool -> r : El bool -> q : El bool -> h1 : Prf q ->  Prf (term1_2 p q r) := p : El bool => r : El bool => q : El bool => h1 : Prf q => or_intro1 (term1_1 p q) (lem758 p q h1) r.
+thm lem760 : p : El bool -> q : El bool -> r : El bool -> h1 : Prf r ->  Prf (term1_2 p q r) := p : El bool => q : El bool => r : El bool => h1 : Prf r => or_intro2 (term1_1 p q) r (lem757 r h1).
+thm lem761 : p : El bool -> q : El bool -> r : El bool -> h1 : Prf (term1_1 q r) ->  Prf (term1_2 p q r) := p : El bool => q : El bool => r : El bool => h1 : Prf (term1_1 q r) => or_elim q r (lem753 q r h1) (term1_2 p q r) (h0 : Prf q => (lem759 p r q h0)) (h0 : Prf r => (lem760 p q r h0)).
+thm lem762 : p : El bool -> q : El bool -> r : El bool -> h1 : Prf (term1_0 p q r) ->  Prf (term1_2 p q r) := p : El bool => q : El bool => r : El bool => h1 : Prf (term1_0 p q r) => or_elim p (term1_1 q r) (lem751 p q r h1) (term1_2 p q r) (h0 : Prf p => (lem755 q r p h0)) (h0 : Prf (term1_1 q r) => (lem761 p q r h0)).
+def term1_4 := x0 : El bool => x1 : El bool => x2 : El bool => (imp (or x0 (or x1 x2)) (or (or x0 x1) x2)).
+thm lem763 : p : El bool -> q : El bool -> r : El bool ->  Prf (term1_4 p q r) := p : El bool => q : El bool => r : El bool => h0 : Prf (term1_0 p q r) => (lem762 p q r h0).
+def term1_5 := x0 : El bool => x1 : El bool => x2 : El bool => (and (imp (or (or x0 x1) x2) (or x0 (or x1 x2))) (imp (or x0 (or x1 x2)) (or (or x0 x1) x2))).
+thm lem764 : p : El bool -> q : El bool -> r : El bool ->  Prf (term1_5 p q r) := p : El bool => q : El bool => r : El bool => and_intro  (term1_3 p q r) (lem750 p q r) (term1_4 p q r) (lem763 p q r).
+def term1_12 := x0 : El bool => x1 : El bool => (and (imp x1 x0) (imp x0 x1)).
+lem32 : p : El bool -> q : El bool ->  Prf (eq bool (term1_12 q p) (eq bool p q)).
+thm lem765 : p : El bool -> q : El bool -> r : El bool ->  Prf (eq bool (term1_5 p q r) (eq bool (term1_2 p q r) (term1_0 p q r))) := p : El bool => q : El bool => r : El bool => (lem32 (term1_2 p q r) (term1_0 p q r)).
+thm lem766 : p : El bool -> q : El bool -> r : El bool ->  Prf (eq bool (term1_2 p q r) (term1_0 p q r)) := p : El bool => q : El bool => r : El bool => EQ_MP (term1_5 p q r) (eq bool (term1_2 p q r) (term1_0 p q r)) (lem765 p q r) (lem764 p q r).
+thm lem767 : p : El bool -> q : El bool -> r : El bool -> h1 : Prf (term1_0 p q r) ->  Prf (term1_0 p q r) := p : El bool => q : El bool => r : El bool => h1 : Prf (term1_0 p q r) => h1.
+thm lem768 : p : El bool -> h1 : Prf p ->  Prf p := p : El bool => h1 : Prf p => h1.
+thm lem769 : q : El bool -> r : El bool -> h1 : Prf (term1_1 q r) ->  Prf (term1_1 q r) := q : El bool => r : El bool => h1 : Prf (term1_1 q r) => h1.
+thm lem770 : r : El bool -> p : El bool -> h1 : Prf p ->  Prf (term1_1 p r) := r : El bool => p : El bool => h1 : Prf p => or_intro1 p (lem768 p h1) r.
+thm lem771 : q : El bool -> r : El bool -> p : El bool -> h1 : Prf p ->  Prf (term1_0 q p r) := q : El bool => r : El bool => p : El bool => h1 : Prf p => or_intro2 q (term1_1 p r) (lem770 r p h1).
+thm lem772 : q : El bool -> h1 : Prf q ->  Prf q := q : El bool => h1 : Prf q => h1.
+thm lem773 : r : El bool -> h1 : Prf r ->  Prf r := r : El bool => h1 : Prf r => h1.
+thm lem774 : p : El bool -> r : El bool -> q : El bool -> h1 : Prf q ->  Prf (term1_0 q p r) := p : El bool => r : El bool => q : El bool => h1 : Prf q => or_intro1 q (lem772 q h1) (term1_1 p r).
+thm lem775 : p : El bool -> r : El bool -> h1 : Prf r ->  Prf (term1_1 p r) := p : El bool => r : El bool => h1 : Prf r => or_intro2 p r (lem773 r h1).
+thm lem776 : q : El bool -> p : El bool -> r : El bool -> h1 : Prf r ->  Prf (term1_0 q p r) := q : El bool => p : El bool => r : El bool => h1 : Prf r => or_intro2 q (term1_1 p r) (lem775 p r h1).
+thm lem777 : p : El bool -> q : El bool -> r : El bool -> h1 : Prf (term1_1 q r) ->  Prf (term1_0 q p r) := p : El bool => q : El bool => r : El bool => h1 : Prf (term1_1 q r) => or_elim q r (lem769 q r h1) (term1_0 q p r) (h0 : Prf q => (lem774 p r q h0)) (h0 : Prf r => (lem776 q p r h0)).
+thm lem778 : p : El bool -> q : El bool -> r : El bool -> h1 : Prf (term1_0 p q r) ->  Prf (term1_0 q p r) := p : El bool => q : El bool => r : El bool => h1 : Prf (term1_0 p q r) => or_elim p (term1_1 q r) (lem767 p q r h1) (term1_0 q p r) (h0 : Prf p => (lem771 q r p h0)) (h0 : Prf (term1_1 q r) => (lem777 p q r h0)).
+def term1_6 := x0 : El bool => x1 : El bool => x2 : El bool => (imp (or x1 (or x0 x2)) (or x0 (or x1 x2))).
+thm lem779 : q : El bool -> p : El bool -> r : El bool ->  Prf (term1_6 q p r) := q : El bool => p : El bool => r : El bool => h0 : Prf (term1_0 p q r) => (lem778 p q r h0).
+thm lem780 : q : El bool -> p : El bool -> r : El bool -> h1 : Prf (term1_0 q p r) ->  Prf (term1_0 q p r) := q : El bool => p : El bool => r : El bool => h1 : Prf (term1_0 q p r) => h1.
+thm lem781 : q : El bool -> h1 : Prf q ->  Prf q := q : El bool => h1 : Prf q => h1.
+thm lem782 : p : El bool -> r : El bool -> h1 : Prf (term1_1 p r) ->  Prf (term1_1 p r) := p : El bool => r : El bool => h1 : Prf (term1_1 p r) => h1.
+thm lem783 : r : El bool -> q : El bool -> h1 : Prf q ->  Prf (term1_1 q r) := r : El bool => q : El bool => h1 : Prf q => or_intro1 q (lem781 q h1) r.
+thm lem784 : p : El bool -> r : El bool -> q : El bool -> h1 : Prf q ->  Prf (term1_0 p q r) := p : El bool => r : El bool => q : El bool => h1 : Prf q => or_intro2 p (term1_1 q r) (lem783 r q h1).
+thm lem785 : p : El bool -> h1 : Prf p ->  Prf p := p : El bool => h1 : Prf p => h1.
+thm lem786 : r : El bool -> h1 : Prf r ->  Prf r := r : El bool => h1 : Prf r => h1.
+thm lem787 : q : El bool -> r : El bool -> p : El bool -> h1 : Prf p ->  Prf (term1_0 p q r) := q : El bool => r : El bool => p : El bool => h1 : Prf p => or_intro1 p (lem785 p h1) (term1_1 q r).
+thm lem788 : q : El bool -> r : El bool -> h1 : Prf r ->  Prf (term1_1 q r) := q : El bool => r : El bool => h1 : Prf r => or_intro2 q r (lem786 r h1).
+thm lem789 : p : El bool -> q : El bool -> r : El bool -> h1 : Prf r ->  Prf (term1_0 p q r) := p : El bool => q : El bool => r : El bool => h1 : Prf r => or_intro2 p (term1_1 q r) (lem788 q r h1).
+thm lem790 : q : El bool -> p : El bool -> r : El bool -> h1 : Prf (term1_1 p r) ->  Prf (term1_0 p q r) := q : El bool => p : El bool => r : El bool => h1 : Prf (term1_1 p r) => or_elim p r (lem782 p r h1) (term1_0 p q r) (h0 : Prf p => (lem787 q r p h0)) (h0 : Prf r => (lem789 p q r h0)).
+thm lem791 : q : El bool -> p : El bool -> r : El bool -> h1 : Prf (term1_0 q p r) ->  Prf (term1_0 p q r) := q : El bool => p : El bool => r : El bool => h1 : Prf (term1_0 q p r) => or_elim q (term1_1 p r) (lem780 q p r h1) (term1_0 p q r) (h0 : Prf q => (lem784 p r q h0)) (h0 : Prf (term1_1 p r) => (lem790 q p r h0)).
+thm lem792 : p : El bool -> q : El bool -> r : El bool ->  Prf (term1_6 p q r) := p : El bool => q : El bool => r : El bool => h0 : Prf (term1_0 q p r) => (lem791 q p r h0).
+def term1_7 := x0 : El bool => x1 : El bool => x2 : El bool => (and (imp (or x0 (or x1 x2)) (or x1 (or x0 x2))) (imp (or x1 (or x0 x2)) (or x0 (or x1 x2)))).
+thm lem793 : p : El bool -> q : El bool -> r : El bool ->  Prf (term1_7 p q r) := p : El bool => q : El bool => r : El bool => and_intro  (term1_6 q p r) (lem779 q p r) (term1_6 p q r) (lem792 p q r).
+thm lem794 : q : El bool -> p : El bool -> r : El bool ->  Prf (eq bool (term1_7 p q r) (eq bool (term1_0 p q r) (term1_0 q p r))) := q : El bool => p : El bool => r : El bool => (lem32 (term1_0 p q r) (term1_0 q p r)).
+thm lem795 : q : El bool -> p : El bool -> r : El bool ->  Prf (eq bool (term1_0 p q r) (term1_0 q p r)) := q : El bool => p : El bool => r : El bool => EQ_MP (term1_7 p q r) (eq bool (term1_0 p q r) (term1_0 q p r)) (lem794 q p r) (lem793 p q r).
+def term1_8 := x0 : El bool => (or x0 x0).
+thm lem796 : p : El bool -> h1 : Prf (term1_8 p) ->  Prf (term1_8 p) := p : El bool => h1 : Prf (term1_8 p) => h1.
+thm lem797 : p : El bool -> h1 : Prf p ->  Prf p := p : El bool => h1 : Prf p => h1.
+thm lem798 : p : El bool -> h1 : Prf p ->  Prf p := p : El bool => h1 : Prf p => h1.
+thm lem799 : p : El bool -> h1 : Prf (term1_8 p) ->  Prf p := p : El bool => h1 : Prf (term1_8 p) => or_elim p p (lem796 p h1) p (h0 : Prf p => (lem797 p h0)) (h0 : Prf p => (lem798 p h0)).
+def term1_9 := x0 : El bool => (imp (or x0 x0) x0).
+thm lem800 : p : El bool ->  Prf (term1_9 p) := p : El bool => h0 : Prf (term1_8 p) => (lem799 p h0).
+thm lem801 : p : El bool -> h1 : Prf p ->  Prf p := p : El bool => h1 : Prf p => h1.
+thm lem802 : p : El bool -> h1 : Prf p ->  Prf (term1_8 p) := p : El bool => h1 : Prf p => or_intro1 p (lem801 p h1) p.
+def term1_10 := x0 : El bool => (imp x0 (or x0 x0)).
+thm lem803 : p : El bool ->  Prf (term1_10 p) := p : El bool => h0 : Prf p => (lem802 p h0).
+def term1_11 := x0 : El bool => (and (imp (or x0 x0) x0) (imp x0 (or x0 x0))).
+thm lem804 : p : El bool ->  Prf (term1_11 p) := p : El bool => and_intro  (term1_9 p) (lem800 p) (term1_10 p) (lem803 p).
+thm lem805 : p : El bool ->  Prf (eq bool (term1_11 p) (eq bool (term1_8 p) p)) := p : El bool => (lem32 (term1_8 p) p).

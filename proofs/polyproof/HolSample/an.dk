@@ -1,0 +1,134 @@
+def type1_0 := a0 : Set => (fun a0 bool).
+def term1_0 := a0 : Set => x0 : El (type1_0 a0) => ((y0 : El (fun a0 bool) => (y0 ((choice a0) y0))) x0).
+def term1_1 := a0 : Set => x0 : El (type1_0 a0) => (x0 ((choice a0) x0)).
+thm lem9413 : A : Set -> P : El (type1_0 A) ->  Prf (eq bool (term1_0 A P) (term1_1 A P)) := A : Set => P : El (type1_0 A) => REFL bool (term1_0 A P).
+def term1_2 := a0 : Set => x0 : El (type1_0 a0) => ((y0 : El (fun a0 bool) => ((y1 : El (fun a0 bool) => (y1 ((choice a0) y1))) y0)) x0).
+def term1_3 := a0 : Set => x0 : El (type1_0 a0) => ((eq bool) ((y0 : El (fun a0 bool) => ((y1 : El (fun a0 bool) => (y1 ((choice a0) y1))) y0)) x0)).
+def term1_4 := a0 : Set => x0 : El (type1_0 a0) => ((eq bool) ((y0 : El (fun a0 bool) => (y0 ((choice a0) y0))) x0)).
+def type1_1 := (fun bool bool).
+lem9412 : A : Set -> P : El (type1_0 A) ->  Prf (eq type1_1 (term1_3 A P) (term1_4 A P)).
+thm lem9414 : A : Set -> P : El (type1_0 A) ->  Prf (eq bool (eq bool (term1_2 A P) (term1_0 A P)) (eq bool (term1_0 A P) (term1_1 A P))) := A : Set => P : El (type1_0 A) => MK_COMB bool bool (term1_3 A P) (term1_4 A P) (term1_0 A P) (term1_1 A P) (lem9412 A P) (lem9413 A P).
+lem9406 : A : Set -> P : El (type1_0 A) ->  Prf (eq bool (term1_2 A P) (term1_0 A P)).
+thm lem9415 : A : Set -> P : El (type1_0 A) ->  Prf (eq bool (term1_0 A P) (term1_1 A P)) := A : Set => P : El (type1_0 A) => EQ_MP (eq bool (term1_2 A P) (term1_0 A P)) (eq bool (term1_0 A P) (term1_1 A P)) (lem9414 A P) (lem9406 A P).
+def term1_5 := a0 : Set => x0 : El (type1_0 a0) => ((ex a0) x0).
+lem9402 : A : Set -> P : El (type1_0 A) ->  Prf (eq bool (term1_5 A P) (term1_0 A P)).
+thm lem9416 : A : Set -> P : El (type1_0 A) ->  Prf (eq bool (term1_5 A P) (term1_1 A P)) := A : Set => P : El (type1_0 A) => TRANS bool (term1_5 A P) (term1_0 A P) (term1_1 A P) (lem9402 A P) (lem9415 A P).
+def term1_6 := a0 : Set => x0 : El (type1_0 a0) => ((eq bool) (x0 ((choice a0) x0))).
+thm lem9417 : A : Set -> P : El (type1_0 A) ->  Prf (eq type1_1 (term1_6 A P) (term1_6 A P)) := A : Set => P : El (type1_0 A) => REFL type1_1 (term1_6 A P).
+thm lem9418 : A : Set -> P : El (type1_0 A) ->  Prf (eq bool (eq bool (term1_1 A P) (term1_5 A P)) (eq bool (term1_1 A P) (term1_1 A P))) := A : Set => P : El (type1_0 A) => MK_COMB bool bool (term1_6 A P) (term1_6 A P) (term1_5 A P) (term1_1 A P) (lem9417 A P) (lem9416 A P).
+thm lem9419 : A : Set -> x : El A ->  Prf (eq bool (eq bool (eq A x x) T) (eq bool (eq A x x) T)) := A : Set => x : El A => REFL bool (eq bool (eq A x x) T).
+lem1864 : A : Set -> x : El A ->  Prf (eq bool (eq A x x) T).
+thm lem9420 : A : Set -> x : El A ->  Prf (eq bool (eq A x x) T) := A : Set => x : El A => EQ_MP (eq bool (eq A x x) T) (eq bool (eq A x x) T) (lem9419 A x) (lem1864 A x).
+thm lem9421 : x : El bool ->  Prf (eq bool (eq bool x x) T) := x : El bool => (lem9420 bool x).
+thm lem9422 : A : Set -> P : El (type1_0 A) ->  Prf (eq bool (eq bool (term1_1 A P) (term1_1 A P)) T) := A : Set => P : El (type1_0 A) => (lem9421 (term1_1 A P)).
+thm lem9423 : A : Set -> P : El (type1_0 A) ->  Prf (eq bool (eq bool (term1_1 A P) (term1_5 A P)) T) := A : Set => P : El (type1_0 A) => TRANS bool (eq bool (term1_1 A P) (term1_5 A P)) (eq bool (term1_1 A P) (term1_1 A P)) T (lem9418 A P) (lem9422 A P).
+thm lem9424 : A : Set -> P : El (type1_0 A) ->  Prf (eq bool T (eq bool (term1_1 A P) (term1_5 A P))) := A : Set => P : El (type1_0 A) => SYM bool (eq bool (term1_1 A P) (term1_5 A P)) T (lem9423 A P).
+lem0 :  Prf T.
+thm lem9425 : A : Set -> P : El (type1_0 A) ->  Prf (eq bool (term1_1 A P) (term1_5 A P)) := A : Set => P : El (type1_0 A) => EQ_MP T (eq bool (term1_1 A P) (term1_5 A P)) (lem9424 A P) (lem0).
+thm lem9426 : A : Set -> P : El (type1_0 A) ->  Prf (eq bool (term1_1 A P) (term1_5 A P)) := A : Set => P : El (type1_0 A) => (lem9425 A P).
+def term1_7 := a0 : Set => x0 : El a0 => ((y0 : El a0 => ((eq a0) y0 x0)) ((choice a0) (y0 : El a0 => ((eq a0) y0 x0)))).
+def term1_8 := a0 : Set => x0 : El a0 => ((ex a0) (y0 : El a0 => ((eq a0) y0 x0))).
+def term1_9 := a0 : Set => x0 : El a0 => (y0 : El a0 => ((eq a0) y0 x0)).
+thm lem9427 : A : Set -> x : El A ->  Prf (eq bool (term1_7 A x) (term1_8 A x)) := A : Set => x : El A => (lem9426 A (term1_9 A x)).
+def term1_10 := a0 : Set => x0 : El a0 => ((choice a0) (y0 : El a0 => ((eq a0) y0 x0))).
+thm lem9428 : A : Set -> x : El A ->  Prf (eq bool (term1_7 A x) (eq A (term1_10 A x) x)) := A : Set => x : El A => REFL bool (term1_7 A x).
+def type1_2 := (fun bool (fun bool bool)).
+thm lem9429 :  Prf (eq type1_2 (eq bool) (eq bool)) := REFL type1_2 (eq bool).
+def term1_11 := a0 : Set => x0 : El a0 => ((eq bool) ((y0 : El a0 => ((eq a0) y0 x0)) ((choice a0) (y0 : El a0 => ((eq a0) y0 x0))))).
+def term1_12 := a0 : Set => x0 : El a0 => ((eq bool) ((eq a0) ((choice a0) (y0 : El a0 => ((eq a0) y0 x0))) x0)).
+thm lem9430 : A : Set -> x : El A ->  Prf (eq type1_1 (term1_11 A x) (term1_12 A x)) := A : Set => x : El A => MK_COMB bool type1_1 (eq bool) (eq bool) (term1_7 A x) (eq A (term1_10 A x) x) (lem9429) (lem9428 A x).
+thm lem9431 : A : Set -> x : El A ->  Prf (eq bool (term1_8 A x) (term1_8 A x)) := A : Set => x : El A => REFL bool (term1_8 A x).
+thm lem9432 : A : Set -> x : El A ->  Prf (eq bool (eq bool (term1_7 A x) (term1_8 A x)) (eq bool (eq A (term1_10 A x) x) (term1_8 A x))) := A : Set => x : El A => MK_COMB bool bool (term1_11 A x) (term1_12 A x) (term1_8 A x) (term1_8 A x) (lem9430 A x) (lem9431 A x).
+thm lem9433 : A : Set -> x : El A ->  Prf (eq bool (eq A (term1_10 A x) x) (term1_8 A x)) := A : Set => x : El A => EQ_MP (eq bool (term1_7 A x) (term1_8 A x)) (eq bool (eq A (term1_10 A x) x) (term1_8 A x)) (lem9432 A x) (lem9427 A x).
+thm lem9434 : A : Set -> x : El A ->  Prf (eq bool (term1_8 A x) (eq A (term1_10 A x) x)) := A : Set => x : El A => SYM bool (eq A (term1_10 A x) x) (term1_8 A x) (lem9433 A x).
+thm lem9435 : A : Set -> x : El A ->  Prf (eq A x x) := A : Set => x : El A => REFL A x.
+thm lem9436 : A : Set -> x : El A ->  Prf (term1_8 A x) := A : Set => x : El A => ex_intro A (term1_9 A x) x (lem9435 A x).
+thm lem9437 : A : Set -> x : El A ->  Prf (eq A (term1_10 A x) x) := A : Set => x : El A => EQ_MP (term1_8 A x) (eq A (term1_10 A x) x) (lem9434 A x) (lem9436 A x).
+def term1_13 := a0 : Set => ((all a0) (y0 : El a0 => ((eq a0) ((choice a0) (y1 : El a0 => ((eq a0) y1 y0))) y0))).
+thm lem9438 : A : Set ->  Prf (term1_13 A) := A : Set => x : El A => (lem9437 A x).
+def term1_14 := a0 : Set => (y0 : El a0 => ((eq a0) ((choice a0) (y1 : El a0 => ((eq a0) y1 y0))) y0)).
+thm lem9439 : A : Set ->  Prf (eq (type1_0 A) (term1_14 A) (term1_14 A)) := A : Set => REFL (type1_0 A) (term1_14 A).
+def type1_3 := a0 : Set => (fun (fun a0 bool) bool).
+thm lem9440 : A : Set ->  Prf (eq (type1_3 A) (all A) (all A)) := A : Set => REFL (type1_3 A) (all A).
+thm lem9441 : A : Set ->  Prf (eq bool (term1_13 A) (term1_13 A)) := A : Set => MK_COMB (type1_0 A) bool (all A) (all A) (term1_14 A) (term1_14 A) (lem9440 A) (lem9439 A).
+thm lem9442 : A : Set ->  Prf (term1_13 A) := A : Set => EQ_MP (term1_13 A) (term1_13 A) (lem9441 A) (lem9438 A).
+def type1_4 := a0 : Set => a1 : Set => a2 : Set => (fun (fun a1 a2) (fun (fun a0 a1) (fun a0 a2))).
+o : A : Set -> B : Set -> C : Set -> El (fun (fun B C) (fun (fun A B) (fun A C))).
+def term1_15 := a0 : Set => a1 : Set => a2 : Set => (y0 : El (fun a1 a2) => (y1 : El (fun a0 a1) => (y2 : El a0 => (y0 (y1 y2))))).
+o_def : A : Set -> B : Set -> C : Set ->  Prf ((eq (fun (fun B C) (fun (fun A B) (fun A C)))) (o A B C) (f : El (fun B C) => (g : El (fun A B) => (x : El A => (f (g x)))))).
+thm lem15387 : A : Set -> B : Set -> C : Set ->  Prf (eq (type1_4 A B C) (o A B C) (term1_15 A B C)) := A : Set => B : Set => C : Set => (o_def A B C).
+def type1_5 := a0 : Set => a1 : Set => (fun a0 a1).
+thm lem15388 : B : Set -> C : Set -> f : El (type1_5 B C) ->  Prf (eq (type1_5 B C) f f) := B : Set => C : Set => f : El (type1_5 B C) => REFL (type1_5 B C) f.
+def type1_6 := a0 : Set => a1 : Set => a2 : Set => (fun (fun a0 a1) (fun a0 a2)).
+def term1_16 := a0 : Set => a1 : Set => a2 : Set => x0 : El (type1_5 a1 a2) => ((o a0 a1 a2) x0).
+def term1_17 := a0 : Set => a1 : Set => a2 : Set => x0 : El (type1_5 a1 a2) => ((y0 : El (fun a1 a2) => (y1 : El (fun a0 a1) => (y2 : El a0 => (y0 (y1 y2))))) x0).
+thm lem15389 : A : Set -> B : Set -> C : Set -> f : El (type1_5 B C) ->  Prf (eq (type1_6 A B C) (term1_16 A B C f) (term1_17 A B C f)) := A : Set => B : Set => C : Set => f : El (type1_5 B C) => MK_COMB (type1_5 B C) (type1_6 A B C) (o A B C) (term1_15 A B C) f f (lem15387 A B C) (lem15388 B C f).
+def term1_18 := a0 : Set => a1 : Set => a2 : Set => x0 : El (type1_5 a1 a2) => (y0 : El (fun a0 a1) => (y1 : El a0 => (x0 (y0 y1)))).
+thm lem15390 : A : Set -> B : Set -> C : Set -> f : El (type1_5 B C) ->  Prf (eq (type1_6 A B C) (term1_17 A B C f) (term1_18 A B C f)) := A : Set => B : Set => C : Set => f : El (type1_5 B C) => REFL (type1_6 A B C) (term1_17 A B C f).
+thm lem15391 : A : Set -> B : Set -> C : Set -> f : El (type1_5 B C) ->  Prf (eq (type1_6 A B C) (term1_16 A B C f) (term1_18 A B C f)) := A : Set => B : Set => C : Set => f : El (type1_5 B C) => TRANS (type1_6 A B C) (term1_16 A B C f) (term1_17 A B C f) (term1_18 A B C f) (lem15389 A B C f) (lem15390 A B C f).
+thm lem15392 : A : Set -> B : Set -> g : El (type1_5 A B) ->  Prf (eq (type1_5 A B) g g) := A : Set => B : Set => g : El (type1_5 A B) => REFL (type1_5 A B) g.
+def term1_19 := a0 : Set => a1 : Set => a2 : Set => x0 : El (type1_5 a1 a2) => x1 : El (type1_5 a0 a1) => ((o a0 a1 a2) x0 x1).
+def term1_20 := a0 : Set => a1 : Set => a2 : Set => x0 : El (type1_5 a1 a2) => x1 : El (type1_5 a0 a1) => ((y0 : El (fun a0 a1) => (y1 : El a0 => (x0 (y0 y1)))) x1).
+thm lem15393 : A : Set -> B : Set -> C : Set -> f : El (type1_5 B C) -> g : El (type1_5 A B) ->  Prf (eq (type1_5 A C) (term1_19 A B C f g) (term1_20 A B C f g)) := A : Set => B : Set => C : Set => f : El (type1_5 B C) => g : El (type1_5 A B) => MK_COMB (type1_5 A B) (type1_5 A C) (term1_16 A B C f) (term1_18 A B C f) g g (lem15391 A B C f) (lem15392 A B g).
+def term1_21 := a0 : Set => a1 : Set => a2 : Set => x0 : El (type1_5 a1 a2) => x1 : El (type1_5 a0 a1) => (y0 : El a0 => (x0 (x1 y0))).
+thm lem15394 : A : Set -> B : Set -> C : Set -> f : El (type1_5 B C) -> g : El (type1_5 A B) ->  Prf (eq (type1_5 A C) (term1_20 A B C f g) (term1_21 A B C f g)) := A : Set => B : Set => C : Set => f : El (type1_5 B C) => g : El (type1_5 A B) => REFL (type1_5 A C) (term1_20 A B C f g).
+thm lem15395 : A : Set -> B : Set -> C : Set -> f : El (type1_5 B C) -> g : El (type1_5 A B) ->  Prf (eq (type1_5 A C) (term1_19 A B C f g) (term1_21 A B C f g)) := A : Set => B : Set => C : Set => f : El (type1_5 B C) => g : El (type1_5 A B) => TRANS (type1_5 A C) (term1_19 A B C f g) (term1_20 A B C f g) (term1_21 A B C f g) (lem15393 A B C f g) (lem15394 A B C f g).
+def term1_22 := a0 : Set => a1 : Set => a2 : Set => x0 : El (type1_5 a1 a2) => ((all (fun a0 a1)) (y0 : El (fun a0 a1) => ((eq (fun a0 a2)) ((o a0 a1 a2) x0 y0) (y1 : El a0 => (x0 (y0 y1)))))).
+thm lem15396 : A : Set -> B : Set -> C : Set -> f : El (type1_5 B C) ->  Prf (term1_22 A B C f) := A : Set => B : Set => C : Set => f : El (type1_5 B C) => g : El (type1_5 A B) => (lem15395 A B C f g).
+def term1_23 := a0 : Set => a1 : Set => a2 : Set => ((all (fun a1 a2)) (y0 : El (fun a1 a2) => ((all (fun a0 a1)) (y1 : El (fun a0 a1) => ((eq (fun a0 a2)) ((o a0 a1 a2) y0 y1) (y2 : El a0 => (y0 (y1 y2)))))))).
+thm lem15397 : A : Set -> B : Set -> C : Set ->  Prf (term1_23 A B C) := A : Set => B : Set => C : Set => f : El (type1_5 B C) => (lem15396 A B C f).
+def type1_7 := a0 : Set => (fun a0 a0).
+I : A : Set -> El (fun A A).
+def term1_24 := a0 : Set => (y0 : El a0 => y0).
+I_def : A : Set ->  Prf ((eq (fun A A)) (I A) (x : El A => x)).
+thm lem15398 : A : Set ->  Prf (eq (type1_7 A) (I A) (term1_24 A)) := A : Set => (I_def A).
+thm lem15709 :  Prf (eq bool T T) := REFL bool T.
+thm lem15710 :  Prf (eq bool T T) := SYM bool T T (lem15709).
+thm lem15711 :  Prf T := EQ_MP T T (lem15710) (lem0).
+def term1_25 := ((ex bool) (y0 : El bool => y0)).
+def term1_26 := (y0 : El bool => y0).
+thm lem15712 :  Prf (term1_25) := ex_intro bool (term1_26) T (lem15711).
+def term1_27 := a0 : Set => (y0 : El (fun a0 bool) => (y0 ((choice a0) y0))).
+thm lem15713 : A : Set ->  Prf (eq bool (eq (type1_3 A) (ex A) (term1_27 A)) (eq (type1_3 A) (ex A) (term1_27 A))) := A : Set => REFL bool (eq (type1_3 A) (ex A) (term1_27 A)).
+lem9307 : A : Set ->  Prf (eq (type1_3 A) (ex A) (term1_27 A)).
+thm lem15714 : A : Set ->  Prf (eq (type1_3 A) (ex A) (term1_27 A)) := A : Set => EQ_MP (eq (type1_3 A) (ex A) (term1_27 A)) (eq (type1_3 A) (ex A) (term1_27 A)) (lem15713 A) (lem9307 A).
+def type1_8 := (fun (fun bool bool) bool).
+def term1_28 := (y0 : El (fun bool bool) => (y0 ((choice bool) y0))).
+thm lem15715 :  Prf (eq type1_8 (ex bool) (term1_28)) := (lem15714 bool).
+thm lem15716 :  Prf (eq type1_1 (term1_26) (term1_26)) := REFL type1_1 (term1_26).
+def term1_29 := ((y0 : El (fun bool bool) => (y0 ((choice bool) y0))) (y0 : El bool => y0)).
+thm lem15717 :  Prf (eq bool (term1_25) (term1_29)) := MK_COMB type1_1 bool (ex bool) (term1_28) (term1_26) (term1_26) (lem15715) (lem15716).
+def term1_30 := ((y0 : El bool => y0) ((choice bool) (y0 : El bool => y0))).
+thm lem15718 :  Prf (eq bool (term1_29) (term1_30)) := REFL bool (term1_29).
+thm lem15719 :  Prf (eq bool (term1_25) (term1_30)) := TRANS bool (term1_25) (term1_29) (term1_30) (lem15717) (lem15718).
+thm lem15720 :  Prf (term1_30) := EQ_MP (term1_25) (term1_30) (lem15719) (lem15712).
+1 : Set.
+one_ABS : El (fun bool 1).
+one_REP : El (fun 1 bool).
+def term1_31 := x0 : El 1 => (one_ABS (one_REP x0)).
+def axiom_2 : a : El 1 ->  Prf ((eq 1) (one_ABS (one_REP a)) a).
+thm lem15721 : a : El 1 ->  Prf (eq 1 (term1_31 a) a) := a : El 1 => axiom_2 a.
+def term1_32 := x0 : El bool => ((y0 : El bool => y0) x0).
+def term1_33 := x0 : El bool => (one_REP (one_ABS x0)).
+def axiom_3 : r : El bool ->  Prf ((eq bool) ((b : El bool => b) r) ((eq bool) (one_REP (one_ABS r)) r)).
+thm lem15722 : r : El bool ->  Prf (eq bool (term1_32 r) (eq bool (term1_33 r) r)) := r : El bool => axiom_3 r.
+one : El 1.
+def term1_34 := ((choice 1) (y0 : El 1 => T)).
+one_def :  Prf ((eq 1) one ((choice 1) (x : El 1 => T))).
+thm lem15734 :  Prf (eq 1 one (term1_34)) := one_def.
+def type1_9 := a0 : Set => a1 : Set => (fun (fun a0 a1) (fun a0 a1)).
+LET : A : Set -> B : Set -> El (fun (fun A B) (fun A B)).
+def term1_35 := a0 : Set => a1 : Set => (y0 : El (fun a0 a1) => (y1 : El a0 => (y0 y1))).
+LET_def : A : Set -> B : Set ->  Prf ((eq (fun (fun A B) (fun A B))) (LET A B) (f : El (fun A B) => (x : El A => (f x)))).
+thm lem44230 : A : Set -> B : Set ->  Prf (eq (type1_9 A B) (LET A B) (term1_35 A B)) := A : Set => B : Set => (LET_def A B).
+thm lem44231 : A : Set -> B : Set -> f : El (type1_5 A B) ->  Prf (eq (type1_5 A B) f f) := A : Set => B : Set => f : El (type1_5 A B) => REFL (type1_5 A B) f.
+def term1_36 := a0 : Set => a1 : Set => x0 : El (type1_5 a0 a1) => ((LET a0 a1) x0).
+def term1_37 := a0 : Set => a1 : Set => x0 : El (type1_5 a0 a1) => ((y0 : El (fun a0 a1) => (y1 : El a0 => (y0 y1))) x0).
+thm lem44232 : A : Set -> B : Set -> f : El (type1_5 A B) ->  Prf (eq (type1_5 A B) (term1_36 A B f) (term1_37 A B f)) := A : Set => B : Set => f : El (type1_5 A B) => MK_COMB (type1_5 A B) (type1_5 A B) (LET A B) (term1_35 A B) f f (lem44230 A B) (lem44231 A B f).
+def term1_38 := a0 : Set => a1 : Set => x0 : El (type1_5 a0 a1) => (y0 : El a0 => (x0 y0)).
+thm lem44233 : A : Set -> B : Set -> f : El (type1_5 A B) ->  Prf (eq (type1_5 A B) (term1_37 A B f) (term1_38 A B f)) := A : Set => B : Set => f : El (type1_5 A B) => REFL (type1_5 A B) (term1_37 A B f).
+thm lem44234 : A : Set -> B : Set -> f : El (type1_5 A B) ->  Prf (eq (type1_5 A B) (term1_36 A B f) (term1_38 A B f)) := A : Set => B : Set => f : El (type1_5 A B) => TRANS (type1_5 A B) (term1_36 A B f) (term1_37 A B f) (term1_38 A B f) (lem44232 A B f) (lem44233 A B f).
+thm lem44235 : A : Set -> x : El A ->  Prf (eq A x x) := A : Set => x : El A => REFL A x.
+def term1_39 := a0 : Set => a1 : Set => x0 : El (type1_5 a0 a1) => x1 : El a0 => ((LET a0 a1) x0 x1).
+def term1_40 := a0 : Set => a1 : Set => x0 : El (type1_5 a0 a1) => x1 : El a0 => ((y0 : El a0 => (x0 y0)) x1).
+thm lem44236 : A : Set -> B : Set -> f : El (type1_5 A B) -> x : El A ->  Prf (eq B (term1_39 A B f x) (term1_40 A B f x)) := A : Set => B : Set => f : El (type1_5 A B) => x : El A => MK_COMB A B (term1_36 A B f) (term1_38 A B f) x x (lem44234 A B f) (lem44235 A x).

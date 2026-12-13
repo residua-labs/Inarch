@@ -1,0 +1,98 @@
+#!/bin/sh
+set -eu
+export LC_ALL=C
+
+web=$(CDPATH='' cd -- "$(dirname "$0")" && pwd)
+repo=$(CDPATH='' cd -- "$web/../.." && pwd)
+replay="$web/reproduction"
+coq="$repo/reports/polyproof"
+cic="$coq/cic-b2"
+
+usage() {
+  printf '%s\n' 'usage: sh reproduce-graft.recipe ARCHIVE_ROOT NEW_OUTPUT_DIR' \
+    '       sh reproduce-graft.recipe verify OUTPUT_DIR' >&2
+  exit 2
+}
+
+verify() (
+  cd "$1"
+  sha256sum --strict -c --quiet "$replay/graft-outputs.sha256"
+  stdlib_pins=$(mktemp)
+  trap 'rm -f -- "$stdlib_pins"' EXIT
+  awk -F '\t' '
+    NR == 1 { if ($0 != "step\tjob\trounds\tcompare_q\tstep_q\tchain_q") exit 1; next }
+    NF != 6 || $1 != NR + 6 || length($4) != 64 || $4 ~ /[^0-9a-f]/ { exit 1 }
+    { printf "%s  cic/stdlib/step%s/receipt/stdlib-compare.tsv\n", $4, $1 }
+    END { if (NR != 12) exit 1 }
+  ' "$cic/c3-stdlib-step-executions.tsv" >"$stdlib_pins"
+  sha256sum --strict -c --quiet "$stdlib_pins"
+  printf '%s\n' 'GRAFT_REPRODUCTION_OK census=30 class_attachments=4 hol_bridges=2 cic_bridges=2 whole_libraries=2 stdlib_steps=11'
+)
+
+[ "$#" = 2 ] || usage
+(cd "$repo" && sha256sum --strict -c --quiet "$replay/graft-replay-inputs.sha256")
+if [ "$1" = verify ]; then
+  verify "$(realpath "$2")"
+  exit
+fi
+
+archive=$(realpath "$1")
+for family in dedukti hol-light matita-archived; do
+  test -d "$archive/$family" || { printf 'missing replay input %s\n' "$family" >&2; exit 1; }
+done
+mkdir "$2"
+out=$(realpath "$2")
+cd "$repo"
+
+ELAN_TOOLCHAIN=leanprover/lean4:v4.14.0 sh "$web/reproduce-dedukti.recipe" \
+  "$archive/dedukti" "$out/dedukti"
+ELAN_TOOLCHAIN=leanprover/lean4:v4.14.0 bash "$replay/reproduce-hol-light.recipe" \
+  "$archive/hol-light" "$out/hol-light"
+sh "$replay/reproduce-coq-source-debian.recipe" "$out/coq-source"
+
+export ELAN_TOOLCHAIN=leanprover/lean4:v4.36.0
+mkdir "$out/cic"
+coq_replay="$coq/COQ-C3-replay.recipe"
+store="$coq/coq-input-store.recipe"
+work=$(mktemp -d "$out/cic/work.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+sh "$coq_replay" pins
+sh "$store" linux step8 "$work/tools"
+sh "$coq_replay" stdlib-assemble "$work/prefix" 0
+python3 "$replay/recheck-coq-prefix.recipe" "$work/prefix/base/prev" "$work/tools" "$out/coq-prefix"
+rm -rf -- "$work/prefix"
+
+export COQ_C3_EXPORT_DIR="$out/coq-source/replay/overlay"
+mkdir "$out/cic/stdlib"
+tab=$(printf '\t')
+awk -F '\t' 'NR > 1 { print $1 "\t" $2 "\t" $3 }' "$cic/c3-stdlib-step-validation.tsv" >"$work/steps.tsv"
+while IFS="$tab" read -r step before after; do
+  sh "$coq_replay" stdlib-validate-step "$work/step" "$step" "$before" "$after"
+  step_receipt="$out/cic/stdlib/step$step/receipt"
+  mkdir -p "$step_receipt"
+  cp "$work/step/receipt/stdlib-compare.tsv" "$step_receipt/"
+  rm -rf -- "$work/step"
+done <"$work/steps.tsv"
+
+sh "$coq/COQ-E2b3-linux-tools.recipe" \
+  input/step8/checker-src-l4lfuel.tar.zst input/step8/con-leche-src.tar.zst \
+  "$work/fuel-tools" 4b9886dcd19996e0e22146c2534c400850847c5c498af61d5a06481d0e0a2733
+(
+  cd "$work/fuel-tools"
+  sha256sum --strict -c --quiet - <<'PINS'
+4d979fdbcd69979cc921a0daf6dd4dac112c67d476bddc9424a8fa532e447a61  coq-stdlib
+d7a494da772ac4e8f22af902737f8efd04c559b46f46bcadfef229d2ac831c34  con-leche
+37c48e36943d86508f08e833255ea4dd5bd72067d2934f538ce59a0f35b10b9c  run-ndjson-436
+PINS
+)
+sh "$coq_replay" verify-matita "$archive/matita-archived"
+sh "$coq_replay" matita "$out/cic/matita" "$work/fuel-tools/coq-stdlib" \
+  "$work/fuel-tools/con-leche" "$work/tools/run-ndjson-436" "$work/fuel-tools/run-ndjson-436"
+sh "$coq_replay" verify-matita-semantic \
+  "$archive/matita-archived" "$out/cic/matita" "$out/cic/matita/receipt"
+
+sh "$cic/reproduce-mathcomp.recipe" "$out/cic/mathcomp"
+sh "$store" linux step13 "$work/mathcomp-tools"
+sh "$cic/replay-mathcomp-ssrfun.recipe" \
+  "$out/cic/mathcomp/producer" "$work/mathcomp-tools" "$out/cic/mathcomp-ssrfun"
+verify "$out"

@@ -1,0 +1,5 @@
+axioms	usable
+[Quot.sound]	3
+[propext, Classical.choice, Quot.sound]	2194
+[propext, Quot.sound]	8
+[propext]	1

@@ -1,0 +1,15 @@
+field	value
+library_q	ef41348ecd4f209ab1a292f1abd592c772042ea0486b67b48ff184c93267ee52
+tool_q	f7558376875cf3d88e5eba3ce90fa3d2c1752fd212c7d9ce4da0bf331e5ce5ea
+source	Matita arithmetic, matita_arithmetics_nat.dk
+source_module_q	67c46ae6f7a15cd9dbe4d8ca707187f9a80c11ba1897721f08d04c1108866588
+source_law_table_q	fcea04aba1758dc65d1a35d32c837178962fcb5165cd58534ecdd3207fa1fd54
+targets_q	986fb66d233fe7233a1b2e24aa9e4086f8b12422c3a664cfbed7248b6ebb8d3d
+stream_q	053d78d018174dc6be1d3d964ee32cc50770cb78b5290d00cae9a9824ba0fc2d
+bindings_q	5499ab25bbf31b3bd88ae538deb2ab68f2f2a84b8d287ec9ae4bc28c8d9d8503
+result	25/25 constant and law pairs bound to checked target declarations
+declarations	289 con-leche and 289 Lean4Lean for nat, 8562 per kernel across 32 modules
+controls	6/6 refusals from Matita run8
+checker_job	coq-c3-matita-full-v2-20261211-005133-13977-20261211-085133-13996
+fuel_job	coq-c3-matita-l4lfuel-20261211-011707-27670-20261211-091708-27683
+scope	the generic CIC translator consumes the exported Dedukti modules and the dependency table

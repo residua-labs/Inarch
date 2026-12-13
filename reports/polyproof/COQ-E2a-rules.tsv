@@ -1,0 +1,35 @@
+row	declaration	bytes	rule	basis_row	detail
+172	Coq.Init.Logic.eq__ex__ind	10254	conversion.sort	172	target_sort_disjoint: application argument; sort conversion requires 1 = 0 expected Coq.Init.Logic.eq (Coq.Init.Logic.ex A fun a => P a) u v → Type actual Coq.Init.Logic.eq (Coq.Init.Logic.ex A fun a => P a) u v → Prop
+178	Coq.Init.Logic.eq__ex__ind__uncurried	17870	conversion.sort	178	target_sort_disjoint: application argument; sort conversion requires 1 = 0 expected Coq.Init.Logic.eq (Coq.Init.Logic.ex A fun a => P a) u v → Type actual Coq.Init.Logic.eq (Coq.Init.Logic.ex A fun a => P a) u v → Prop
+203	Coq.Init.Logic.eq__ex2__ind	14110	conversion.sort	203	target_sort_disjoint: application argument; sort conversion requires 1 = 0 expected Coq.Init.Logic.eq (Coq.Init.Logic.ex2 A (fun a => P a) fun a => Q a) u v → Type actual Coq.Init.Logic.eq (Coq.Init.Logic.ex2 A (fun a => P a) fun a => Q a) u v → Prop
+209	Coq.Init.Logic.eq__ex2__ind__uncurried	51219	conversion.sort	209	target_sort_disjoint: application argument; sort conversion requires 1 = 0 expected Coq.Init.Logic.eq (Coq.Init.Logic.ex2 A (fun a => P a) fun a => Q a) u v → Type actual Coq.Init.Logic.eq (Coq.Init.Logic.ex2 A (fun a => P a) fun a => Q a) u v → Prop
+401	Coq.Init.Nat.of__uint__acc	12690	constant.admitted_prefix	401	dependency: Coq.Init.Decimal.uint
+402	Coq.Init.Nat.of__uint	203	constant.admitted_prefix	402	dependency: Coq.Init.Decimal.uint
+403	Coq.Init.Nat.of__hex__uint__acc	33862	constant.admitted_prefix	403	dependency: Coq.Init.Hexadecimal.uint
+404	Coq.Init.Nat.of__hex__uint	221	constant.admitted_prefix	404	dependency: Coq.Init.Hexadecimal.uint
+405	Coq.Init.Nat.of__num__uint	445	constant.admitted_prefix	405	dependency: Coq.Init.Number.uint
+406	Coq.Init.Nat.to__little__uint	1193	constant.admitted_prefix	406	dependency: Coq.Init.Decimal.uint
+407	Coq.Init.Nat.to__uint	261	constant.admitted_prefix	407	dependency: Coq.Init.Decimal.uint
+408	Coq.Init.Nat.to__little__hex__uint	1254	constant.admitted_prefix	408	dependency: Coq.Init.Hexadecimal.uint
+409	Coq.Init.Nat.to__hex__uint	295	constant.admitted_prefix	409	dependency: Coq.Init.Hexadecimal.uint
+410	Coq.Init.Nat.to__num__uint	212	constant.admitted_prefix	410	dependency: Coq.Init.Number.uint
+411	Coq.Init.Nat.to__num__hex__uint	226	constant.admitted_prefix	411	dependency: Coq.Init.Number.uint
+412	Coq.Init.Nat.of__int	1749	constant.admitted_prefix	412	dependency: Coq.Init.Decimal.signed__int
+413	Coq.Init.Nat.of__hex__int	1787	constant.admitted_prefix	413	dependency: Coq.Init.Hexadecimal.signed__int
+414	Coq.Init.Nat.of__num__int	1094	constant.admitted_prefix	414	dependency: Coq.Init.Number.signed__int
+415	Coq.Init.Nat.to__int	207	constant.admitted_prefix	415	dependency: Coq.Init.Decimal.signed__int
+416	Coq.Init.Nat.to__hex__int	225	constant.admitted_prefix	416	dependency: Coq.Init.Hexadecimal.signed__int
+417	Coq.Init.Nat.to__num__int	216	constant.admitted_prefix	417	dependency: Coq.Init.Number.signed__int
+421	Coq.Init.Nat.gcd	1202	recursor.iota	421	fix_non_subterm: target structural recursor has no recursive premise at Coq.Init.Nat.modulo b (Coq.Init.Datatypes.S __)
+556	Coq.Init.Specif.eq__sigT__uncurried__iff	27268	conversion.sort	556	target_sort_disjoint: application argument; sort conversion requires 0 = 1 expected Prop actual Type
+560	Coq.Init.Specif.eq__sigT__ind	7911	conversion.sort	560	target_sort_disjoint: application argument; sort conversion requires 1 = 0 expected Coq.Init.Logic.eq (Coq.Init.Specif.sigT A fun a => P a) u v → Type actual Coq.Init.Logic.eq (Coq.Init.Specif.sigT A fun a => P a) u v → Prop
+566	Coq.Init.Specif.eq__sigT__ind__uncurried	11499	conversion.sort	566	target_sort_disjoint: application argument; sort conversion requires 1 = 0 expected Coq.Init.Logic.eq (Coq.Init.Specif.sigT A fun a => P a) u v → Type actual Coq.Init.Logic.eq (Coq.Init.Specif.sigT A fun a => P a) u v → Prop
+581	Coq.Init.Specif.eq__sig__ind	4610	conversion.sort	581	target_sort_disjoint: application argument; sort conversion requires 1 = 0 expected Coq.Init.Logic.eq (Coq.Init.Specif.sig A fun a => P a) u v → Type actual Coq.Init.Logic.eq (Coq.Init.Specif.sig A fun a => P a) u v → Prop
+587	Coq.Init.Specif.eq__sig__ind__uncurried	11551	conversion.sort	587	target_sort_disjoint: application argument; sort conversion requires 1 = 0 expected Coq.Init.Logic.eq (Coq.Init.Specif.sig A fun a => P a) u v → Type actual Coq.Init.Logic.eq (Coq.Init.Specif.sig A fun a => P a) u v → Prop
+589	Coq.Init.Specif.eq__sig__uncurried__iff	20691	conversion.sort	589	target_sort_disjoint: application argument; sort conversion requires 0 = 1 expected Prop actual Type
+603	Coq.Init.Specif.eq__sigT2__uncurried__iff	90054	conversion.sort	603	target_sort_disjoint: application argument; sort conversion requires 0 = 1 expected Prop actual Type
+607	Coq.Init.Specif.eq__sigT2__ind	12960	conversion.sort	607	target_sort_disjoint: application argument; sort conversion requires 1 = 0 expected Coq.Init.Logic.eq (Coq.Init.Specif.sigT2 A (fun a => P a) fun a => Q a) u v → Type actual Coq.Init.Logic.eq (Coq.Init.Specif.sigT2 A (fun a => P a) fun a => Q a) u v → Prop
+613	Coq.Init.Specif.eq__sigT2__ind__uncurried	40644	conversion.sort	613	target_sort_disjoint: application argument; sort conversion requires 1 = 0 expected Coq.Init.Logic.eq (Coq.Init.Specif.sigT2 A (fun a => P a) fun a => Q a) u v → Type actual Coq.Init.Logic.eq (Coq.Init.Specif.sigT2 A (fun a => P a) fun a => Q a) u v → Prop
+628	Coq.Init.Specif.eq__sig2__uncurried__iff	54475	conversion.sort	628	target_sort_disjoint: application argument; sort conversion requires 0 = 1 expected Prop actual Type
+632	Coq.Init.Specif.eq__sig2__ind	9324	conversion.sort	632	target_sort_disjoint: application argument; sort conversion requires 1 = 0 expected Coq.Init.Logic.eq (Coq.Init.Specif.sig2 A (fun a => P a) fun a => Q a) u v → Type actual Coq.Init.Logic.eq (Coq.Init.Specif.sig2 A (fun a => P a) fun a => Q a) u v → Prop
+638	Coq.Init.Specif.eq__sig2__ind__uncurried	51422	conversion.sort	638	target_sort_disjoint: application argument; sort conversion requires 1 = 0 expected Coq.Init.Logic.eq (Coq.Init.Specif.sig2 A (fun a => P a) fun a => Q a) u v → Type actual Coq.Init.Logic.eq (Coq.Init.Specif.sig2 A (fun a => P a) fun a => Q a) u v → Prop

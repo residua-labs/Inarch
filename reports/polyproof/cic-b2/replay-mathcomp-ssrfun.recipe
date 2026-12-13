@@ -1,0 +1,70 @@
+#!/bin/sh
+set -eu
+export LC_ALL=C
+
+if [ "$#" -ne 3 ]; then
+  printf 'usage: sh replay-mathcomp-ssrfun.recipe PRODUCER_ROOT_OR_DASH TOOLS NEW_OUTPUT_DIR\n' >&2
+  exit 2
+fi
+
+check_q() {
+  printf '%s  %s\n' "$1" "$2" | sha256sum --strict -c -
+}
+
+tools=$(realpath "$2")
+base=reports/polyproof/cic-b2
+pins="$base/mathcomp-ssrfun-kernel"
+records=input/step21/mathcomp-records-chroot6.tar.zst
+module=mathcomp__ssreflect__ssrfun
+member="records/mathcomp.ssreflect.ssrfun/$module.dk"
+mkdir "$3"
+out=$(realpath "$3")
+providers="$out/mathcomp-ssrfun-providers.tar.zst"
+checkers=reports/polyproof/coq-input-store.recipe
+sh "$checkers" object 2531cc0c8118a143a4b78362005c9e246bd278ab06e160bb3c4a0bca04b68367 "$providers"
+
+check_q c21dc0b46133586807e435588d5fbd237457574a0cde55351620c1f670f136e4 "$providers"
+check_q e12d183c72b327dfedd5ce7611453c0dd16d42fb22a42d62a515e3038e4aa3b1 "$pins/providers.sha256"
+check_q 706b590303caf0fb016dad1e7570295649291541058f4aa4f9a71c53b53ba7a1 "$pins/source-deps.txt"
+check_q a1b6cb7be88f1c9c6dcd6e3db5648d5a063470b20b6582a3fda70dbac65bf5b7 "$tools/coq-stdlib"
+check_q d7a494da772ac4e8f22af902737f8efd04c559b46f46bcadfef229d2ac831c34 "$tools/con-leche"
+check_q 32967447892e727be42353467895683a85303bd35955224dc01b0737fe5c0e29 "$tools/run-ndjson-436"
+
+source="$out/source"
+mkdir "$source"
+if [ "$1" = - ]; then
+  check_q 186356686ce48885774636267bd83a393376efdcd08c44ff464e7904c341d1f4 "$records"
+  tar -xf "$records" -C "$source" "$member"
+else
+  mkdir -p "$source/$(dirname "$member")"
+  cp "$1/export/$module.dk" "$source/$member"
+fi
+check_q 8e1b54560a08aa1a7ba5676646c27c1bf71271622d9437c59060d078af515b04 "$source/$member"
+
+mkdir "$out/out" "$out/receipt"
+tar -xf "$providers" -C "$out/out"
+provider_pins=$(realpath "$pins/providers.sha256")
+(cd "$out/out" && sha256sum --strict -c --quiet "$provider_pins")
+sys=$(lean --print-prefix)
+LEAN_SYSROOT="$sys" LEAN_PATH="$out/out:$sys/lib/lean" \
+  "$tools/coq-stdlib" "$out/out" "$source/$member" "$pins/source-deps.txt" \
+  > "$out/receipt/translate.log" 2>&1
+slice="$out/out/$module"
+"$tools/con-leche" --verified --jobs=1 "$slice/candidates.ndjson" > "$slice/con-leche.log" 2>&1
+"$tools/run-ndjson-436" lean4lean "$slice/candidates.ndjson" > "$slice/l4l.log" 2>&1
+check_q 53d64f0ffa0e07f27cffac0c74a55865c4df9eb4b084982890d4a0eb356c4c30 "$slice/candidates.ndjson"
+check_q 4de497464e701b9e036abfc06b648e4da54abd4c91f35b0888234d7989e633f2 "$slice/targets.tsv"
+awk -F '\t' 'BEGIN {OFS=FS} NR > 1 {$5="<us_lower_projected>"} {print}' \
+  "$slice/translation.tsv" > "$out/receipt/translation.tsv"
+check_q ed7406dad2d86fb4a65f5d8b0b86252013b043039840708daea6f77c57ef3562 "$out/receipt/translation.tsv"
+
+sh "$base/mathcomp-owned-law-join.recipe" "$out" "$source" "$base/mathcomp-law-pairs.tsv" \
+  "$out/receipt/mathcomp-laws.tsv" "$out/receipt/mathcomp-controls.tsv"
+check_q 16585ef9ae0cd6b2185b30ef3bb85f89c7a08e883d3500627f0730f31edd1568 "$out/receipt/mathcomp-laws.tsv"
+check_q d262945ae232b9526b1aac6ad5f802f33bcf8fbec82b05da20e5f85f8451e3fe "$out/receipt/mathcomp-controls.tsv"
+cp "$slice/con-leche.log" "$slice/l4l.log" "$out/receipt/"
+(
+  cd "$out/receipt"
+  sha256sum translation.tsv mathcomp-laws.tsv mathcomp-controls.tsv > mathcomp-ssrfun.sha256
+)
+printf 'MATHCOMP_SSRFUN_REPLAY_OK\n'

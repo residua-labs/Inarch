@@ -1,0 +1,7 @@
+7b129e27d31d32693f32c547f173868a00420a4d384d5a24818d3b62d3e9383e  reports/dk-align/e4b/E4B-CENSUS.md
+37223fee027281239b2e59e46ae2d23f73f28e8855152b95fa818e870606d0ea  reports/dk-align/e4b/E4B-CENSUS.tsv.gz
+e93cdb9a754fd1ae733376c9e383f5b4c4ca791eea1efb6fd32a5c4f2b9c056e  reports/dk-align/e4b/E4B-FULL-CENSUS.tsv.gz
+c508f723bb98ad9d153998c325ce3656fcf957073b30e2f679f00e4e767c25b9  reports/dk-align/e4b/E4B-FULL-MODULES.txt
+8ef4919b6b68478bfa1c8fb943ba266c9e609b986a3aa96207356beb2117bd53  reports/dk-align/e4b/E4B-FULL-RUN.log
+1540687fa01bbe8433cae59845eb2fdcb30f808716c29610a81bfdf2ca42f4b9  reports/dk-align/e4b/E4bCensus.lean
+1540687fa01bbe8433cae59845eb2fdcb30f808716c29610a81bfdf2ca42f4b9  semantics/Rsx/FromDedukti/align/E4bCensus.lean

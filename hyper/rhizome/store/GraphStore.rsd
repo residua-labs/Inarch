@@ -1,0 +1,2166 @@
+-- provenance: ours (searched: hyper/rhizome/Rhizome*.rsd, lib/trellis/store.rsd: no SQLite graph-store/1 or gmap/1 CAP=64 implementation existed)
+-- hyper/rhizome/store/GraphStore.rsd
+-- GRAPH-STORE-0 r1 schema (§3, §4, §7, §9, §11), Q-FORMAT 1 identity,
+-- gmap/1 canonical capped-leaf binary radix map (CAP=64), and SQLite
+-- execution-layer persistence (/usr/bin/sqlite3).
+-- closure_claim = 0.
+import Lean
+import Rhizome.Store.Hex
+import Lib.Sha256
+
+namespace Rhizome.Store
+
+instance : BEq ByteArray where
+  beq a b := a.data == b.data
+
+/-! ### ByteArray & Hex Helpers -/
+
+def hexDigitChar (n : UInt8) : Char :=
+  let v := n.toNat
+  if v < 10 then Char.ofNat ('0'.toNat + v)
+  else Char.ofNat ('a'.toNat + (v - 10))
+
+def isHex64 (s : String) : Bool :=
+  s.length == 64 && s.toList.all fun c => ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f')
+
+def appendBA (a b : ByteArray) : ByteArray :=
+  a ++ b
+
+def u16be (n : Nat) : ByteArray :=
+  ByteArray.mk #[UInt8.ofNat ((n >>> 8) &&& 0xff), UInt8.ofNat (n &&& 0xff)]
+
+def u32be (n : Nat) : ByteArray :=
+  ByteArray.mk #[
+    UInt8.ofNat ((n >>> 24) &&& 0xff),
+    UInt8.ofNat ((n >>> 16) &&& 0xff),
+    UInt8.ofNat ((n >>> 8) &&& 0xff),
+    UInt8.ofNat (n &&& 0xff)
+  ]
+
+def u64be (n : Nat) : ByteArray :=
+  ByteArray.mk #[
+    UInt8.ofNat ((n >>> 56) &&& 0xff),
+    UInt8.ofNat ((n >>> 48) &&& 0xff),
+    UInt8.ofNat ((n >>> 40) &&& 0xff),
+    UInt8.ofNat ((n >>> 32) &&& 0xff),
+    UInt8.ofNat ((n >>> 24) &&& 0xff),
+    UInt8.ofNat ((n >>> 16) &&& 0xff),
+    UInt8.ofNat ((n >>> 8) &&& 0xff),
+    UInt8.ofNat (n &&& 0xff)
+  ]
+
+def readU16be (bs : ByteArray) (off : Nat) : Nat :=
+  ((bs.get! off).toNat <<< 8) ||| (bs.get! (off + 1)).toNat
+
+def readU32be (bs : ByteArray) (off : Nat) : Nat :=
+  ((bs.get! off).toNat <<< 24) ||| ((bs.get! (off + 1)).toNat <<< 16) |||
+  ((bs.get! (off + 2)).toNat <<< 8) ||| (bs.get! (off + 3)).toNat
+
+def readU64be (bs : ByteArray) (off : Nat) : Nat :=
+  ((bs.get! off).toNat <<< 56) ||| ((bs.get! (off + 1)).toNat <<< 48) |||
+  ((bs.get! (off + 2)).toNat <<< 40) ||| ((bs.get! (off + 3)).toNat <<< 32) |||
+  ((bs.get! (off + 4)).toNat <<< 24) ||| ((bs.get! (off + 5)).toNat <<< 16) |||
+  ((bs.get! (off + 6)).toNat <<< 8) ||| (bs.get! (off + 7)).toNat
+
+/-! ### SHA-256 is the hash home's runtime digest (lib/Sha256.rsd), checked there
+against its Lean development `contentHashBytes`. One implementation. -/
+
+def sha256BA (msg : ByteArray) : ByteArray := Lib.Sha256.digest msg
+
+#guard sha256BA ByteArray.empty ==
+  (hexToBytes? "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855").getD ByteArray.empty
+#guard sha256BA "abc".toUTF8 ==
+  (hexToBytes? "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad").getD ByteArray.empty
+
+def sha256Hex (msg : ByteArray) : String :=
+  bytesToHex (sha256BA msg)
+
+def sha256StrHex (s : String) : String :=
+  sha256Hex s.toUTF8
+
+/-! ### Q-FORMAT 1 Identities & Kind Registry (GRAPH-STORE-0 §3) -/
+
+def kindCode? (k : String) : Option Nat :=
+  match k with
+  | "statement" => some 1
+  | "definition" => some 2
+  | "proof" => some 3
+  | "source" => some 4
+  | "checker" => some 5
+  | "request" => some 6
+  | "context" => some 7
+  | "unit_revision" => some 8
+  | "selection" => some 9
+  | "edge" => some 10
+  | "verdict" => some 11
+  | "event" => some 12
+  | "recipe" => some 13
+  | "witness" => some 14
+  | "outcome" => some 15
+  | "writer" => some 16
+  | "view" => some 17
+  | "blob" => some 18
+  | "job-input" => some 19
+  | "job" => some 20
+  | "line" => some 21
+  | "line-subscription" => some 22
+  | "land-node" => some 23
+  | "land-edge" => some 24
+  | "land-check" => some 25
+  | _ => none
+
+/-- Q-FORMAT 1: SHA-256(kind SP len NUL canonical). -/
+def qOf (kind : String) (canonical : ByteArray) : ByteArray :=
+  let hdr := (kind ++ " " ++ toString canonical.size).toUTF8.push 0x00
+  sha256BA (hdr ++ canonical)
+
+/-- Raw SHA-256 hex of bytes, for FORMAT checks against externally fixed
+    digests (never for object identity — identity is qOf/qOfHex). Lives in
+    the layer-1 home so callers above layer 1 need no primitive. -/
+def digestHexBA (bytes : ByteArray) : String :=
+  bytesToHex (sha256BA bytes)
+
+def digestHexText (s : String) : String :=
+  digestHexBA s.toUTF8
+
+/-- The conventional checksum-manifest filename. Its suffix is part of the
+    digest format, so the layer-1 home owns it for callers above the layer. -/
+def digestManifestName (stem : String) : String :=
+  stem ++ ".sha256"
+
+/-- The platform's sha reader as plain argv, never a shell line. Layer-1:
+    the store seam owns the subprocess so callers above the layer need one. -/
+def digestTool : IO (String × Array String) := do
+  if ← (⟨"/usr/bin/shasum"⟩ : System.FilePath).pathExists then
+    return ("/usr/bin/shasum", #["-a", "256"])
+  if ← (⟨"/usr/bin/sha256sum"⟩ : System.FilePath).pathExists then
+    return ("/usr/bin/sha256sum", #[])
+  if ← (⟨"/bin/sha256sum"⟩ : System.FilePath).pathExists then
+    return ("/bin/sha256sum", #[])
+  return ("", #[])
+
+/-- Raw digest of bytes through the platform tool's stdin: the native hash
+    for production-size inputs, spawned as plain argv with no shell. -/
+def digestBytesIO (bytes : String) : IO String := do
+  let (cmd, args) ← digestTool
+  if cmd == "" then return ""
+  try
+    let child ← IO.Process.spawn
+      { cmd := cmd, args := args, stdin := .piped, stdout := .piped, stderr := .piped }
+    let (stdin, child) ← child.takeStdin
+    stdin.putStr bytes
+    stdin.flush
+    let outT ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
+    discard child.stderr.readToEnd
+    let rc ← child.wait
+    let out ← IO.ofExcept outT.get
+    if rc == 0 then return (out.splitOn " ").headD "" else return ""
+  catch _ =>
+    return ""
+
+def digestFileIO (path : System.FilePath) : IO String := do
+  let (cmd, args) ← digestTool
+  if cmd == "" then return ""
+  let result ← IO.Process.output { cmd := cmd, args := args ++ #[path.toString] }
+  if result.exitCode == 0 then return (result.stdout.splitOn " ").headD "" else return ""
+
+def qOfHex (kind : String) (canonical : ByteArray) : String :=
+  bytesToHex (qOf kind canonical)
+
+def qTextForm (q : ByteArray) : String :=
+  bytesToHex q
+
+def qBytesOfText? (q : String) : Option ByteArray :=
+  hexToBytes? q
+
+/-- Text form of an already computed q. Callers above layer 1 use this API
+    instead of the primitive hex conversion. -/
+def qText (q : ByteArray) : String :=
+  bytesToHex q
+
+/-- The external digest algorithm name, kept in the layer-1 hash home. -/
+def digestAlgorithm : String :=
+  "sha256"
+
+def computeEdgeQ (headQ : ByteArray) (premQs : List ByteArray) (witnessQ : ByteArray) : ByteArray := Id.run do
+  let mut buf := headQ ++ u32be premQs.length
+  for pq in premQs do
+    buf := buf ++ pq
+  buf := buf ++ witnessQ
+  return qOf "edge" buf
+
+def computeVerdictQ (edgeQ checkerQ requestQ contextQ outcomeQ : ByteArray) : ByteArray :=
+  qOf "verdict" (edgeQ ++ checkerQ ++ requestQ ++ contextQ ++ outcomeQ)
+
+def computeEventQ (writerQ parentQ : ByteArray) (op : Nat) (targetQ : ByteArray) : ByteArray :=
+  qOf "event" (writerQ ++ parentQ ++ u32be op ++ targetQ)
+
+def computeViewKey (selQ policyQ semQ ctxQ byHeadQ : ByteArray) : ByteArray :=
+  qOf "view" (selQ ++ policyQ ++ semQ ++ ctxQ ++ byHeadQ)
+
+/-! ### Errors & Shell / SQLite Helpers -/
+
+inductive StoreErrorCode where
+  | badQ
+  | badForm
+  | unknownKind
+  | contextMismatch
+  | premiseOrderChanged
+  | recordNumberInEdgeQ
+  | missingPayload
+  | leafCapExceeded
+  | sqlError
+  deriving BEq, Repr
+
+def StoreErrorCode.tag : StoreErrorCode → String
+  | .badQ => "bad_q"
+  | .badForm => "bad_form"
+  | .unknownKind => "unknown_kind"
+  | .contextMismatch => "context_mismatch"
+  | .premiseOrderChanged => "premise_order_changed"
+  | .recordNumberInEdgeQ => "record_number_in_edge_q"
+  | .missingPayload => "missing_payload"
+  | .leafCapExceeded => "leaf_cap_exceeded"
+  | .sqlError => "sql_error"
+
+def storeThrow {α : Type} (code : StoreErrorCode) (detail : String) : IO α :=
+  throw (IO.userError s!"STORE_ERR[{code.tag}]: {detail}")
+
+def isStoreErrCode (e : IO.Error) (code : StoreErrorCode) : Bool :=
+  (toString e).startsWith s!"STORE_ERR[{code.tag}]:"
+
+def shQuote (s : String) : String :=
+  "'" ++ s.replace "'" "'\\''" ++ "'"
+
+def sqlStrLit (s : String) : String :=
+  "'" ++ s.replace "'" "''" ++ "'"
+
+def sqlBlobLit (bs : ByteArray) : String :=
+  "X'" ++ bytesToHex bs ++ "'"
+
+def defaultRhzDir : IO String := do
+  match ← IO.getEnv "RHIZOME_STORE" with
+  | some d =>
+    if !d.isEmpty then return d
+  | none => pure ()
+  let home := (← IO.getEnv "HOME").getD "/tmp"
+  return home ++ "/.residua-rhizome"
+
+def defaultDbPath : IO String := do
+  return (← defaultRhzDir) ++ "/graph-store-v1.sqlite"
+
+/-- LAND-SCALE-0 r28 rule 3: the store's execution layer is one in-process
+    sqlite connection per read or write role, with prepared statements cached
+    per connection. The CLI child process round trip per statement batch is
+    gone; the SQL text, row text, separators and error surface are unchanged,
+    so every caller of the four entry points below keeps its bytes. -/
+@[extern "rsqlite_open"] private opaque rsqliteOpenRaw (path : @& String) (readOnly : Bool) : IO UInt64
+@[extern "rsqlite_close"] private opaque rsqliteCloseRaw (h : UInt64) : IO Unit
+@[extern "rsqlite_run"] opaque rsqliteRun (h : UInt64) (sql : @& String) (sep : UInt8) : IO String
+@[extern "rsqlite_query"] private opaque rsqliteQuery (h : UInt64) (sql : @& String) (sep : UInt8) : IO String
+
+-- The C connection table allocates and retires slots process-wide. Hold
+-- its mutex for these two operations only. Queries on different handles
+-- proceed independently. A direct handle has one owner until close.
+private initialize rsqlHandleGuard : IO.Mutex Unit ← IO.Mutex.new ()
+
+def rsqliteOpen (path : String) (readOnly : Bool) : IO UInt64 :=
+  rsqlHandleGuard.atomically fun _ => rsqliteOpenRaw path readOnly
+
+def rsqliteClose (h : UInt64) : IO Unit :=
+  rsqlHandleGuard.atomically fun _ => rsqliteCloseRaw h
+
+@[extern "rsqlite_run_bound"] private opaque rsqliteRunBound (h : UInt64) (sql : @& String)
+    (rows : @& Array (Array String)) (sep : UInt8) : IO String
+/-- The pipe-session column separator (the CLI sessions ran `-separator |`). -/
+def rsqlSessionSep : UInt8 := 0x7c
+
+/-- The batch column separator (the CLI batch ran `-separator tab`). -/
+def rsqlBatchSep : UInt8 := 0x09
+
+/-- A single parameterized statement on a caller-owned handle. Use a
+    value binding for large frames instead of constructing SQL literals. -/
+def rsqliteRunParams (h : UInt64) (sql : String) (params : Array String) : IO String :=
+  rsqliteRunBound h sql #[params] rsqlBatchSep
+
+/-- Never hand a queued caller the old native handle. A path keeps its
+    mutex even after a failing query, and replaces only the handle inside. -/
+private structure RsqlSlot where
+  handle : Option UInt64 := none
+
+private abbrev RsqlMap := Std.HashMap String (IO.Mutex RsqlSlot)
+private initialize rsqlReadConnCache : IO.Mutex RsqlMap ← IO.Mutex.new {}
+private initialize rsqlWriteConnCache : IO.Mutex RsqlMap ← IO.Mutex.new {}
+
+private def rsqlSlotFor (dbPath : String) (readOnly : Bool) : IO (IO.Mutex RsqlSlot) :=
+  (if readOnly then rsqlReadConnCache else rsqlWriteConnCache).atomically fun entries => do
+    if let some slot := (← entries.get)[dbPath]? then return slot
+    let slot ← IO.Mutex.new ({} : RsqlSlot)
+    entries.modify (·.insert dbPath slot)
+    return slot
+
+/-- Retire the failing handle before releasing any queued caller. Run each body once,
+    including batches whose first statement has already committed. -/
+private def withRsqlConnection (dbPath : String) (readOnly : Bool)
+    (run : UInt64 → IO α) : IO α := do
+  let lock ← rsqlSlotFor dbPath readOnly
+  lock.atomically fun slot => do
+    let old ← slot.get
+    let h ← match old.handle with
+      | some h => pure h
+      | none => rsqliteOpen dbPath readOnly
+    try
+      if old.handle.isNone then
+        unless readOnly do
+          discard <| rsqliteRun h "PRAGMA busy_timeout=5000;\nPRAGMA foreign_keys=ON;" rsqlBatchSep
+      let result ← run h
+      if old.handle.isNone then
+        slot.set { handle := some h }
+      return result
+    catch e =>
+      slot.set {}
+      rsqliteClose h
+      throw e
+
+def rsqlWriteRun (dbPath sql : String) (sep : UInt8) : IO String :=
+  withRsqlConnection dbPath false fun h => rsqliteRun h sql sep
+
+def rsqlReadRun (dbPath sql : String) (sep : UInt8) : IO String :=
+  withRsqlConnection dbPath true fun h => rsqliteQuery h sql sep
+
+namespace ProvenanceIndex
+
+/-- One journal describes a single committed view. Only the general graph
+    store may contain several branches at the same key and sequence. -/
+def journalSchema : String :=
+  "CREATE TABLE IF NOT EXISTS scale_prov_chain(" ++
+  "keyq TEXT NOT NULL, chaind TEXT NOT NULL, seq INTEGER NOT NULL," ++
+  "parentd TEXT NOT NULL, originq TEXT NOT NULL, rowq TEXT NOT NULL," ++
+  "readerprev TEXT NOT NULL, writerprev TEXT NOT NULL," ++
+  "changeq TEXT NOT NULL, role TEXT NOT NULL, baseq TEXT NOT NULL," ++
+  "evidenceq TEXT NOT NULL, beforeq TEXT NOT NULL, afterq TEXT NOT NULL," ++
+  "ifwrite INTEGER NOT NULL, " ++
+  "PRIMARY KEY(keyq,seq));\n"
+
+private def insertChain : String :=
+  "INSERT INTO scale_prov_chain(keyq,chaind,seq,parentd,originq,rowq,readerprev,writerprev," ++
+  "changeq,role,baseq,evidenceq,beforeq,afterq,ifwrite)" ++
+  " VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)"
+
+/-- Use the caller's transaction. A second row at any key and ordinal is an error. -/
+def appendJournalOn (connection : UInt64) (rows : Array (Array String)) : IO Unit := do
+  unless rows.isEmpty do
+    discard <| rsqliteRunBound connection (insertChain ++ ";") rows rsqlBatchSep
+
+/-- Check every replayed chain cell by its primary key, including the
+    predecessor shortcuts and the tombstone. Only used during recovery. -/
+def checkJournalOn (connection : UInt64) (rows : Array (Array String)) : IO Bool := do
+  if rows.isEmpty then return true
+  let hits ← rsqliteRunBound connection
+    ("SELECT 1 FROM scale_prov_chain WHERE keyq=?1 AND chaind=?2 AND seq=?3 AND parentd=?4" ++
+      " AND originq=?5 AND rowq=?6 AND readerprev=?7 AND writerprev=?8 AND changeq=?9" ++
+      " AND role=?10 AND baseq=?11 AND evidenceq=?12 AND beforeq=?13 AND afterq=?14 AND ifwrite=?15;")
+    rows rsqlBatchSep
+  return ((hits.splitOn "\n").filter (· == "1")).length == rows.size
+
+end ProvenanceIndex
+
+/-- One sqlite3 spawn. Callers keep their executable path, argv, and SQL bytes. -/
+def sqlite3Run (cmd : String) (args : Array String) : IO IO.Process.Output :=
+  IO.Process.output { cmd, args }
+
+/-- One long-lived sqlite3 process. Callers keep the stdio config and argv. -/
+def sqlite3Spawn (args : IO.Process.SpawnArgs) : IO (IO.Process.Child args.toStdioConfig) :=
+  IO.Process.spawn args
+
+/-- Stdio pipes of an opened store's persistent read session. -/
+def sqlSessionPipes : IO.Process.StdioConfig := ⟨.piped, .piped, .piped⟩
+
+/-- The sentinel row ending every read-session answer. Answers carry hex or
+    key text, never this underscored word. -/
+def sqlSessionSentinel : String := "_graphstore_read_end_"
+
+/-- Spawn one read-only sqlite3 child for an opened store. WAL lets the
+    read-only connection answer beside the writer; `-bail` makes a failed
+    statement kill the session, which the caller detects as end-of-file. -/
+def spawnReadSession (dbPath : String) : IO (IO.Process.Child sqlSessionPipes) := do
+  let child ← sqlite3Spawn {
+    toStdioConfig := sqlSessionPipes
+    cmd := "/usr/bin/sqlite3"
+    args := #["-batch", "-bail", "-init", "/dev/null", "-list", "-separator", "|", "-readonly", dbPath] }
+  child.stdin.putStr ".timeout 5000\n"
+  child.stdin.flush
+  return child
+
+/-- Spawn the one writable sqlite3 child of an opened store. Writes through it
+    cost no temp file and no spawn per statement batch; `-bail` makes a failed
+    statement kill the session, which rolls back its unfinished transaction and
+    is detected as end-of-file. -/
+def spawnWriteSession (dbPath : String) : IO (IO.Process.Child sqlSessionPipes) := do
+  let child ← sqlite3Spawn {
+    toStdioConfig := sqlSessionPipes
+    cmd := "/usr/bin/sqlite3"
+    args := #["-batch", "-bail", "-init", "/dev/null", "-list", "-separator", "|", dbPath] }
+  child.stdin.putStr "PRAGMA busy_timeout=5000;\nPRAGMA foreign_keys=ON;\n"
+  child.stdin.flush
+  return child
+
+/-- One query on a live read session: the statements go to the child's stdin
+    and the answer is the rows before the sentinel row. End-of-file means the
+    session died; the caller owns the reopen policy. -/
+def sessionQuery (child : IO.Process.Child sqlSessionPipes) (sql : String) : IO (List String) := do
+  child.stdin.putStr (sql ++ "\n.print " ++ sqlSessionSentinel ++ "\n")
+  child.stdin.flush
+  let mut rows : List String := []
+  repeat
+    let line ← child.stdout.getLine
+    if line.isEmpty then
+      throw (IO.userError "sqlite3 read session closed its answer")
+    let line := line.trim
+    if line == sqlSessionSentinel then return rows.reverse
+    rows := line :: rows
+  unreachable!
+
+/-- `/usr/bin/sqlite3 -batch -noheader -separator tab`, SQL read from `sqlFile`. -/
+def sqlite3Batch (dbPath sqlFile : String) : IO IO.Process.Output := do
+  let cmdStr := s!"exec /usr/bin/sqlite3 -batch -noheader -separator '\t' {shQuote dbPath} < {shQuote sqlFile}"
+  sqlite3Run "/bin/sh" #["-c", cmdStr]
+
+/-- Execute SQL statements against SQLite through the database's one
+    in-process write connection (r28 rule 3); the row text is byte-identical
+    to the old `/usr/bin/sqlite3` batch child's stdout. -/
+def sqlExec (dbPath sql : String) : IO String := do
+  if !dbPath.startsWith "file:" then
+    if let some parent := System.FilePath.parent ⟨dbPath⟩ then
+      IO.FS.createDirAll parent
+  try
+    rsqlWriteRun dbPath sql rsqlBatchSep
+  catch e =>
+    storeThrow .sqlError s!"sqlite3 in-process: {(toString e).take 300}"
+
+def sqlLines (dbPath sql : String) : IO (List String) := do
+  let out ← sqlExec dbPath sql
+  return (out.splitOn "\n").filter (· != "")
+
+/-- A pure read on the database's in-process read connection: no write lock, no
+    writelock queuing.  The answer is the database's latest committed state.
+    A read-only sqlite handle cannot open a wal-mode database whose shm is gone
+    (every writer exited); that is exactly the case where no writelock exists,
+    so the write connection carries the read then. -/
+def sqlLinesRead (dbPath sql : String) : IO (List String) := do
+  let out ←
+    try
+      rsqlReadRun dbPath sql rsqlBatchSep
+    catch _ =>
+      -- The writer can open a WAL after the last reader lost its shared
+      -- memory file. Keep the statement check even on this connection.
+      withRsqlConnection dbPath false fun h => rsqliteQuery h sql rsqlBatchSep
+  return (out.splitOn "\n").filter (· != "")
+
+def deleteFactVerdict (dbPath q provenance : String) : IO Unit := do
+  let _ ← sqlExec dbPath
+    s!"DELETE FROM fact_verdict WHERE q={sqlStrLit q} AND provenance={sqlStrLit provenance};"
+
+def insertFactVerdictRow (dbPath q provenance checkName outcome detail : String) : IO Unit := do
+  let _ ← sqlExec dbPath (".bail on\n" ++
+    s!"INSERT OR IGNORE INTO fact_verdict(q,provenance,check_name,outcome,detail) VALUES ({sqlStrLit q},{sqlStrLit provenance},{sqlStrLit checkName},{sqlStrLit outcome},{sqlStrLit detail});")
+
+def markFactVerdictDivergence (dbPath q provenance checkName : String) : IO Unit := do
+  let _ ← sqlExec dbPath (".bail on\n" ++
+    s!"UPDATE fact_verdict SET outcome='divergence' WHERE q={sqlStrLit q} AND provenance={sqlStrLit provenance} AND check_name={sqlStrLit checkName};")
+
+def insertFactMetaIfAbsent (dbPath cut key value : String) : IO Unit := do
+  let _ ← sqlExec dbPath
+    ("INSERT OR IGNORE INTO fact_meta(cut,k,v) VALUES (" ++ sqlStrLit cut ++ "," ++
+      sqlStrLit key ++ "," ++ sqlStrLit value ++ ");")
+
+def replaceFactMetaValue (dbPath cut key expected value : String) : IO Unit := do
+  let _ ← sqlExec dbPath
+    ("UPDATE fact_meta SET v=" ++ sqlStrLit value ++ " WHERE cut=" ++ sqlStrLit cut ++
+      " AND k=" ++ sqlStrLit key ++ " AND v=" ++ sqlStrLit expected ++ ";")
+
+def verdictOutcomeBytes? (dbPath : String) (verdictQ : ByteArray) : IO (Option ByteArray) := do
+  let rows ← sqlLines dbPath
+    s!"SELECT hex(oc.bytes) FROM verdict v JOIN object oc ON v.outcome=oc.oid WHERE v.q={sqlBlobLit verdictQ} LIMIT 1;"
+  match rows.head? with
+  | none => return none
+  | some hex => return hexToBytes? hex
+
+def updateLandingRowFactVerdictDetail (dbPath q outcome detail previousReceipt : String)
+    (previousHead previousGraphRoot : Option String) : IO Unit := do
+  let headSql := previousHead.map sqlStrLit |>.getD "NULL"
+  let rootSql := previousGraphRoot.map sqlStrLit |>.getD "NULL"
+  let _ ← sqlExec dbPath s!"UPDATE fact_verdict SET detail={sqlStrLit detail}
+    WHERE q={sqlStrLit q} AND provenance='tool-measured' AND check_name='landing-row'
+    AND outcome={sqlStrLit outcome}
+    AND json_extract(detail,'$.receipt')=json({sqlStrLit previousReceipt})
+    AND json_extract(detail,'$.head') IS {headSql}
+    AND json_extract(detail,'$.graphRoot') IS {rootSql};"
+
+/-! ### GraphStore Handle & Schema (GRAPH-STORE-0 §3) -/
+
+structure GraphStore where
+  dbPath : String
+
+def schemaSQL : String :=
+  "PRAGMA journal_mode=WAL;\n" ++
+  "CREATE TABLE IF NOT EXISTS object(\n" ++
+  "  oid INTEGER PRIMARY KEY AUTOINCREMENT,\n" ++
+  "  kind INTEGER NOT NULL,\n" ++
+  "  q BLOB NOT NULL UNIQUE,\n" ++
+  "  bytes BLOB NOT NULL,\n" ++
+  "  recipe BLOB\n" ++
+  ");\n" ++
+  "CREATE INDEX IF NOT EXISTS idx_object_kind ON object(kind);\n" ++
+  "CREATE TABLE IF NOT EXISTS edge(\n" ++
+  "  eid INTEGER PRIMARY KEY AUTOINCREMENT,\n" ++
+  "  q BLOB NOT NULL UNIQUE,\n" ++
+  "  head INTEGER NOT NULL REFERENCES object(oid),\n" ++
+  "  w INTEGER NOT NULL REFERENCES object(oid),\n" ++
+  "  n INTEGER NOT NULL\n" ++
+  ");\n" ++
+  "CREATE TABLE IF NOT EXISTS prem(\n" ++
+  "  eid INTEGER NOT NULL REFERENCES edge(eid),\n" ++
+  "  pos INTEGER NOT NULL,\n" ++
+  "  node INTEGER NOT NULL REFERENCES object(oid),\n" ++
+  "  PRIMARY KEY(eid, pos)\n" ++
+  ");\n" ++
+  "CREATE INDEX IF NOT EXISTS idx_prem_node ON prem(node, pos, eid);\n" ++
+  "CREATE TABLE IF NOT EXISTS verdict(\n" ++
+  "  vid INTEGER PRIMARY KEY AUTOINCREMENT,\n" ++
+  "  q BLOB NOT NULL UNIQUE,\n" ++
+  "  edge INTEGER NOT NULL REFERENCES edge(eid),\n" ++
+  "  checker INTEGER NOT NULL REFERENCES object(oid),\n" ++
+  "  request INTEGER NOT NULL REFERENCES object(oid),\n" ++
+  "  context INTEGER NOT NULL REFERENCES object(oid),\n" ++
+  "  outcome INTEGER NOT NULL REFERENCES object(oid)\n" ++
+  ");\n" ++
+  "CREATE INDEX IF NOT EXISTS idx_verdict_key ON verdict(edge, checker, context);\n" ++
+  "CREATE TABLE IF NOT EXISTS name(\n" ++
+  "  slot INTEGER NOT NULL,\n" ++
+  "  name TEXT NOT NULL,\n" ++
+  "  oid INTEGER NOT NULL REFERENCES object(oid),\n" ++
+  "  PRIMARY KEY(slot, name)\n" ++
+  ") WITHOUT ROWID;\n" ++
+  "CREATE TABLE IF NOT EXISTS event(\n" ++
+  "  q BLOB PRIMARY KEY,\n" ++
+  "  writer TEXT NOT NULL,\n" ++
+  "  parent BLOB NOT NULL,\n" ++
+  "  op INTEGER NOT NULL,\n" ++
+  "  target BLOB NOT NULL\n" ++
+  ") WITHOUT ROWID;\n" ++
+  "CREATE TABLE IF NOT EXISTS gnode(\n" ++
+  "  h BLOB PRIMARY KEY,\n" ++
+  "  bytes BLOB NOT NULL\n" ++
+  ") WITHOUT ROWID;\n" ++
+  "CREATE TABLE IF NOT EXISTS view(\n" ++
+  "  key BLOB PRIMARY KEY,\n" ++
+  "  selection BLOB NOT NULL,\n" ++
+  "  policy BLOB NOT NULL,\n" ++
+  "  semantics BLOB NOT NULL,\n" ++
+  "  context BLOB NOT NULL,\n" ++
+  "  by_head BLOB NOT NULL,\n" ++
+  "  state BLOB NOT NULL\n" ++
+  ") WITHOUT ROWID;\n" ++
+  -- GRAPH-STORE-0 §12. Provenance is part of the key. rsd/TrellisLand.rsd
+  -- writes these tables; the classes and the two triggers are the store rule.
+  "CREATE TABLE IF NOT EXISTS fact_node(\n" ++
+  "  cut TEXT NOT NULL,\n" ++
+  "  id_q TEXT NOT NULL,\n" ++
+  "  provenance TEXT NOT NULL CHECK (provenance IN (" ++
+  "'kernel-checked','compiler-resolved','tool-measured'," ++
+  "'parser-extracted','document-extracted','model-inferred')),\n" ++
+  "  kind TEXT NOT NULL,\n" ++
+  "  role TEXT NOT NULL,\n" ++
+  "  label TEXT NOT NULL,\n" ++
+  "  PRIMARY KEY (cut, id_q, provenance)\n" ++
+  ");\n" ++
+  "CREATE TABLE IF NOT EXISTS fact_edge(\n" ++
+  "  cut TEXT NOT NULL,\n" ++
+  "  relation TEXT NOT NULL,\n" ++
+  "  from_q TEXT NOT NULL,\n" ++
+  "  to_q TEXT NOT NULL,\n" ++
+  "  provenance TEXT NOT NULL CHECK (provenance IN (" ++
+  "'kernel-checked','compiler-resolved','tool-measured'," ++
+  "'parser-extracted','document-extracted','model-inferred')),\n" ++
+  "  PRIMARY KEY (cut, relation, from_q, to_q, provenance)\n" ++
+  ");\n" ++
+  "CREATE INDEX IF NOT EXISTS idx_fact_edge_to ON fact_edge(cut, relation, to_q);\n" ++
+  "CREATE TABLE IF NOT EXISTS fact_verdict(\n" ++
+  "  q TEXT NOT NULL,\n" ++
+  "  provenance TEXT NOT NULL CHECK (provenance IN (" ++
+  "'kernel-checked','compiler-resolved','tool-measured'," ++
+  "'parser-extracted','document-extracted','model-inferred')),\n" ++
+  "  check_name TEXT NOT NULL,\n" ++
+  "  outcome TEXT NOT NULL,\n" ++
+  "  detail TEXT NOT NULL,\n" ++
+  "  PRIMARY KEY (q, provenance)\n" ++
+  ");\n" ++
+  "CREATE TABLE IF NOT EXISTS fact_meta(\n" ++
+  "  cut TEXT NOT NULL,\n" ++
+  "  k TEXT NOT NULL,\n" ++
+  "  v TEXT NOT NULL,\n" ++
+  "  PRIMARY KEY (cut, k)\n" ++
+  ");\n" ++
+  -- LAND-SCALE-0 r21: one root for each converted fact cut. The rows live
+  -- as objects by q; this table is only the cut index.
+  "CREATE TABLE IF NOT EXISTS land_cut(\n" ++
+  "  cut TEXT PRIMARY KEY,\n" ++
+  "  root BLOB NOT NULL CHECK(length(root)=32),\n" ++
+  "  rows_q BLOB NOT NULL CHECK(length(rows_q)=32),\n" ++
+  "  recipe_q BLOB NOT NULL CHECK(length(recipe_q)=32),\n" ++
+  "  node_rows INTEGER NOT NULL,\n" ++
+  "  edge_rows INTEGER NOT NULL\n" ++
+  ") WITHOUT ROWID;\n" ++
+  "CREATE TABLE IF NOT EXISTS land_conversion(\n" ++
+  "  input_q BLOB NOT NULL CHECK(length(input_q)=32),\n" ++
+  "  recipe_q BLOB NOT NULL CHECK(length(recipe_q)=32),\n" ++
+  "  range_start INTEGER NOT NULL,\n" ++
+  "  range_count INTEGER NOT NULL,\n" ++
+  "  PRIMARY KEY(input_q,recipe_q,range_start,range_count)\n" ++
+  ") WITHOUT ROWID;\n" ++
+  "CREATE TRIGGER IF NOT EXISTS fact_node_no_class_change\n" ++
+  "BEFORE UPDATE OF provenance ON fact_node\n" ++
+  "BEGIN SELECT RAISE(ABORT, 'provenance class change refused'); END;\n" ++
+  "CREATE TRIGGER IF NOT EXISTS fact_edge_no_class_change\n" ++
+  "BEFORE UPDATE OF provenance ON fact_edge\n" ++
+  "BEGIN SELECT RAISE(ABORT, 'provenance class change refused'); END;\n" ++
+  "CREATE TRIGGER IF NOT EXISTS fact_edge_proof_class\n" ++
+  "BEFORE INSERT ON fact_edge\n" ++
+  "WHEN NEW.relation IN ('proves','verifies','certifies')\n" ++
+  " AND NEW.provenance != 'kernel-checked'\n" ++
+  "BEGIN SELECT RAISE(ABORT, 'proof relation requires kernel-checked'); END;"
+
+def openGraphStore (dbPath : String) : IO GraphStore := do
+  let _ ← sqlExec dbPath schemaSQL
+  return { dbPath }
+
+/-- Run `act` holding a base mutex. A session is one shared byte stream: the
+    question goes to the child's stdin and the answer comes back on its stdout,
+    so concurrent callers would interleave their bytes and cross-read their
+    answers. Every round-trip therefore runs under the session's own lock. -/
+def withSessionLock (m : IO.Mutex Unit) (act : IO α) : IO α :=
+  m.atomically (fun _ => act)
+
+/-- One long-lived sqlite3 child plus the lock serializing its stream. -/
+abbrev SessionEntry := IO.Process.Child sqlSessionPipes × IO.Mutex Unit
+
+/-- Guards the session cache maps themselves: lookup-or-spawn is one critical
+    section so two threads cannot spawn parallel sessions for one database. -/
+initialize sessionCacheGuard : IO.Mutex Unit ← IO.Mutex.new ()
+
+/-- The one persistent read session of each opened store database, keyed by
+    the database path the store was opened on: an opened GraphStore is its
+    path, so reads through it share the one long-lived child instead of
+    spawning one sqlite3 per read. -/
+initialize readSessionCache : IO.Ref (Std.HashMap String SessionEntry) ←
+  IO.mkRef {}
+
+/-- Lookup or spawn the session of `dbPath` in `cache`, one critical section. -/
+def sessionEntryFor (cache : IO.Ref (Std.HashMap String SessionEntry))
+    (spawn : String → IO (IO.Process.Child sqlSessionPipes)) (dbPath : String) : IO SessionEntry := do
+  withSessionLock sessionCacheGuard do
+    let cacheNow ← cache.get
+    match cacheNow[dbPath]? with
+    | some e => return e
+    | none =>
+      let c ← spawn dbPath
+      let m ← IO.Mutex.new ()
+      cache.modify (·.insert dbPath (c, m))
+      return (c, m)
+
+/-- Drop a dead session's cache slot under the same guard. -/
+def sessionEntryDrop (cache : IO.Ref (Std.HashMap String SessionEntry)) (dbPath : String) : IO Unit :=
+  withSessionLock sessionCacheGuard (cache.modify (·.erase dbPath))
+
+/-- Read-only SELECT lines through the opened store's one persistent read
+    session instead of one sqlite3 spawn per read. A dead session is reopened
+    once; if the reopened session cannot answer either, the read fails naming
+    `what` was being read. -/
+def readSessionLines (st : GraphStore) (sql : String) (what : String) : IO (List String) := do
+  try
+    let out ← rsqlReadRun st.dbPath sql rsqlSessionSep
+    return ((out.splitOn "\n").filter (· != "")).map String.trim
+  catch e =>
+    storeThrow .sqlError s!"{what}: in-process read: {(toString e).take 200}"
+
+/-- The one persistent write session of each opened store database, keyed like
+    the read session: one long-lived child answers every write batch instead of
+    one temp file and one spawn per batch. -/
+initialize writeSessionCache : IO.Ref (Std.HashMap String SessionEntry) ←
+  IO.mkRef {}
+
+/-- Execute write statements (no answer rows expected) through the opened
+    store's one persistent write session; completion is the sentinel row. A
+    dead session is reopened once; if the reopened session cannot complete
+    either, the write fails naming `what`. -/
+def writeSessionExec (st : GraphStore) (sql : String) (what : String) : IO Unit := do
+  try
+    let _ ← rsqlWriteRun st.dbPath sql rsqlSessionSep
+    return ()
+  catch e =>
+    storeThrow .sqlError s!"{what}: in-process write: {(toString e).take 200}"
+
+def putObject (st : GraphStore) (kind : String) (canonical : ByteArray) (recipe : Option ByteArray := none) : IO (Nat × ByteArray) := do
+  let some kcode := kindCode? kind
+    | storeThrow .unknownKind s!"unknown kind {kind}"
+  let q := qOf kind canonical
+  let recExpr := match recipe with | none => "NULL" | some r => sqlBlobLit r
+  let sql :=
+    "INSERT OR IGNORE INTO object(kind, q, bytes, recipe) VALUES (" ++
+    s!"{kcode}, {sqlBlobLit q}, {sqlBlobLit canonical}, {recExpr});\n" ++
+    s!"SELECT oid FROM object WHERE q = {sqlBlobLit q};"
+  let lines ← sqlLines st.dbPath sql
+  let oid := (lines.headD "0").toNat!
+  return (oid, q)
+
+/-- Batch insert many `(kind, bytes)` objects in one SQLite transaction. Returns q list in order. -/
+def putObjectsBatch (st : GraphStore) (items : List (String × ByteArray)) : IO (List ByteArray) := do
+  if items.isEmpty then return []
+  let mut stmts : List String := ["BEGIN IMMEDIATE;"]
+  let mut qs : List ByteArray := []
+  for (kind, bs) in items do
+    let some kcode := kindCode? kind
+      | storeThrow .unknownKind s!"unknown kind {kind}"
+    let q := qOf kind bs
+    qs := q :: qs
+    stmts := (s!"INSERT OR IGNORE INTO object(kind, q, bytes, recipe) VALUES ({kcode}, {sqlBlobLit q}, {sqlBlobLit bs}, NULL);") :: stmts
+  stmts := "COMMIT;" :: stmts
+  let _ ← sqlExec st.dbPath (String.intercalate "\n" stmts.reverse)
+  return qs.reverse
+
+def codeKindName (c : Nat) : String :=
+  match c with
+  | 1 => "statement" | 2 => "definition" | 3 => "proof" | 4 => "source"
+  | 5 => "checker" | 6 => "request" | 7 => "context" | 8 => "unit_revision"
+  | 9 => "selection" | 10 => "edge" | 11 => "verdict" | 12 => "event"
+  | 13 => "recipe" | 14 => "witness" | 15 => "outcome" | 16 => "writer"
+  | 17 => "view" | 18 => "blob" | 19 => "job-input" | 20 => "job" | 21 => "line"
+  | 22 => "line-subscription" | 23 => "land-node" | 24 => "land-edge" | 25 => "land-check" | _ => ""
+
+def getObjectByOid (st : GraphStore) (oid : Nat) : IO (String × ByteArray × ByteArray) := do
+  let lines ← sqlLines st.dbPath s!"SELECT kind, hex(q), hex(bytes) FROM object WHERE oid = {oid};"
+  let some line := lines.head?
+    | storeThrow .missingPayload s!"oid={oid}"
+  let parts := line.splitOn "\t"
+  let kc := (parts.getD 0 "0").toNat!
+  let kname := codeKindName kc
+  if kname.isEmpty then storeThrow .unknownKind s!"kind_code={kc}"
+  let some q := hexToBytes? (parts.getD 1 "")
+    | storeThrow .badForm s!"bad q hex at oid={oid}"
+  let some bs := hexToBytes? (parts.getD 2 "")
+    | storeThrow .badForm s!"bad bytes hex at oid={oid}"
+  if qOf kname bs != q then
+    storeThrow .badQ s!"oid={oid} q mismatch (expected {bytesToHex q}, computed {qOfHex kname bs})"
+  return (kname, q, bs)
+
+def getObjectByQ? (st : GraphStore) (kind : String) (q : ByteArray) : IO (Option (Nat × ByteArray)) := do
+  let some kcode := kindCode? kind
+    | storeThrow .unknownKind s!"unknown kind {kind}"
+  let lines ← sqlLines st.dbPath s!"SELECT oid, kind, hex(bytes) FROM object WHERE q = {sqlBlobLit q};"
+  let some line := lines.head? | return none
+  let parts := line.splitOn "\t"
+  let oid := (parts.getD 0 "0").toNat!
+  let kc := (parts.getD 1 "0").toNat!
+  if kc != kcode then
+    storeThrow .badQ s!"kind mismatch for q={bytesToHex q}: expected {kcode}, got {kc}"
+  let some bs := hexToBytes? (parts.getD 2 "")
+    | storeThrow .badForm s!"bad bytes hex for q={bytesToHex q}"
+  if qOf kind bs != q then
+    storeThrow .badQ s!"q={bytesToHex q} bytes corrupted on read"
+  return some (oid, bs)
+
+/-- The same point read on the read connection: the subscription lookup and
+    other pure readers never queue behind a writer (m371). -/
+def getObjectByQRead? (st : GraphStore) (kind : String) (q : ByteArray) : IO (Option (Nat × ByteArray)) := do
+  let some kcode := kindCode? kind
+    | storeThrow .unknownKind s!"unknown kind {kind}"
+  let lines ← sqlLinesRead st.dbPath s!"SELECT oid, kind, hex(bytes) FROM object WHERE q = {sqlBlobLit q};"
+  let some line := lines.head? | return none
+  let parts := line.splitOn "\t"
+  let oid := (parts.getD 0 "0").toNat!
+  let kc := (parts.getD 1 "0").toNat!
+  if kc != kcode then
+    storeThrow .badQ s!"kind mismatch for q={bytesToHex q}: expected {kcode}, got {kc}"
+  let some bs := hexToBytes? (parts.getD 2 "")
+    | storeThrow .badForm s!"bad bytes hex for q={bytesToHex q}"
+  if qOf kind bs != q then
+    storeThrow .badQ s!"q={bytesToHex q} bytes corrupted on read"
+  return some (oid, bs)
+
+def putEdge (st : GraphStore) (headOid : Nat) (premOids : List Nat) (witnessOid : Nat) : IO (Nat × ByteArray) := do
+  let (_, headQ, _) ← getObjectByOid st headOid
+  let (_, witQ, _) ← getObjectByOid st witnessOid
+  let mut premQs : List ByteArray := []
+  for p in premOids do
+    let (_, pq, _) ← getObjectByOid st p
+    premQs := premQs ++ [pq]
+  let eq := computeEdgeQ headQ premQs witQ
+  let existing ← sqlLines st.dbPath s!"SELECT eid FROM edge WHERE q = {sqlBlobLit eq};"
+  if let some l := existing.head? then
+    return (l.toNat!, eq)
+  let eqSql := sqlBlobLit eq
+  let mut stmts : List String := [
+    "BEGIN IMMEDIATE;",
+    s!"INSERT INTO edge(q, head, w, n) VALUES ({eqSql}, {headOid}, {witnessOid}, {premOids.length});"
+  ]
+  let mut pos := 0
+  for p in premOids do
+    stmts := stmts ++ [s!"INSERT INTO prem(eid, pos, node) SELECT eid, {pos}, {p} FROM edge WHERE q = {eqSql};"]
+    pos := pos + 1
+  stmts := stmts ++ [s!"SELECT eid FROM edge WHERE q = {eqSql};", "COMMIT;"]
+  let out ← sqlLines st.dbPath (String.intercalate "\n" stmts)
+  return ((out.headD "0").toNat!, eq)
+
+def verifyEdge (st : GraphStore) (eid : Nat) (expectedPremQs : Option (List ByteArray) := none) : IO ByteArray := do
+  let erows ← sqlLines st.dbPath s!"SELECT hex(q), head, w, n FROM edge WHERE eid = {eid};"
+  let some eline := erows.head?
+    | storeThrow .missingPayload s!"eid={eid}"
+  let ep := eline.splitOn "\t"
+  let some storedQ := hexToBytes? (ep.getD 0 "") | storeThrow .badForm s!"eid={eid}"
+  let headOid := (ep.getD 1 "0").toNat!
+  let witOid := (ep.getD 2 "0").toNat!
+  let n := (ep.getD 3 "0").toNat!
+  let (_, headQ, _) ← getObjectByOid st headOid
+  let (_, witQ, _) ← getObjectByOid st witOid
+  let prows ← sqlLines st.dbPath s!"SELECT pos, node FROM prem WHERE eid = {eid} ORDER BY pos ASC;"
+  if prows.length != n then
+    storeThrow .badForm s!"eid={eid} expected {n} premises, found {prows.length}"
+  let mut premQs : List ByteArray := []
+  let mut idx := 0
+  for pr in prows do
+    let pp := pr.splitOn "\t"
+    let pos := (pp.getD 0 "0").toNat!
+    let nodeOid := (pp.getD 1 "0").toNat!
+    if pos != idx then storeThrow .badForm s!"eid={eid} premise gap at {idx}"
+    let (_, pq, _) ← getObjectByOid st nodeOid
+    premQs := premQs ++ [pq]
+    idx := idx + 1
+  if let some exp := expectedPremQs then
+    if exp != premQs then
+      storeThrow .premiseOrderChanged s!"eid={eid} premise order changed"
+  let recomp := computeEdgeQ headQ premQs witQ
+  if recomp != storedQ then
+    storeThrow .recordNumberInEdgeQ s!"eid={eid} stored={bytesToHex storedQ} recomp={bytesToHex recomp}"
+  return storedQ
+
+def findEdgesByPremises (st : GraphStore) (premQs : List ByteArray) : IO (List (Nat × ByteArray × Nat)) := do
+  if premQs.isEmpty then
+    let rows ← sqlLines st.dbPath "SELECT eid, head FROM edge WHERE n = 0;"
+    let mut out := []
+    for r in rows do
+      let ps := r.splitOn "\t"
+      let eid := (ps.getD 0 "0").toNat!
+      let headOid := (ps.getD 1 "0").toNat!
+      let eq ← verifyEdge st eid (some [])
+      out := out ++ [(eid, eq, headOid)]
+    return out
+  let mut premOids : List Nat := []
+  for pq in premQs do
+    let rs ← sqlLines st.dbPath s!"SELECT oid FROM object WHERE q = {sqlBlobLit pq};"
+    let some r := rs.head? | return []
+    premOids := premOids ++ [r.toNat!]
+  let firstOid := premOids.headD 0
+  let cands ← sqlLines st.dbPath s!"SELECT e.eid, e.head, e.n FROM prem p JOIN edge e ON p.eid = e.eid WHERE p.node = {firstOid} AND p.pos = 0 AND e.n = {premOids.length};"
+  let mut out := []
+  for cl in cands do
+    let cp := cl.splitOn "\t"
+    let eid := (cp.getD 0 "0").toNat!
+    let headOid := (cp.getD 1 "0").toNat!
+    let prows ← sqlLines st.dbPath s!"SELECT node FROM prem WHERE eid = {eid} ORDER BY pos ASC;"
+    let gotOids := prows.map (·.toNat!)
+    if gotOids == premOids then
+      let eq ← verifyEdge st eid (some premQs)
+      out := out ++ [(eid, eq, headOid)]
+  return out
+
+def putVerdict (st : GraphStore) (edgeEid chkOid reqOid ctxOid outOid : Nat) : IO (Nat × ByteArray) := do
+  let edgeQ ← verifyEdge st edgeEid
+  let (_, chkQ, _) ← getObjectByOid st chkOid
+  let (_, reqQ, _) ← getObjectByOid st reqOid
+  let (_, ctxQ, _) ← getObjectByOid st ctxOid
+  let (_, outQ, _) ← getObjectByOid st outOid
+  let vq := computeVerdictQ edgeQ chkQ reqQ ctxQ outQ
+  let ex ← sqlLines st.dbPath s!"SELECT vid FROM verdict WHERE q = {sqlBlobLit vq};"
+  if let some l := ex.head? then
+    return (l.toNat!, vq)
+  let sql :=
+    "INSERT INTO verdict(q, edge, checker, request, context, outcome) VALUES (" ++
+    s!"{sqlBlobLit vq}, {edgeEid}, {chkOid}, {reqOid}, {ctxOid}, {outOid});\n" ++
+    s!"SELECT vid FROM verdict WHERE q = {sqlBlobLit vq};"
+  let rows ← sqlLines st.dbPath sql
+  return ((rows.headD "0").toNat!, vq)
+
+def putCheckVerdict (st : GraphStore) (premQs : List ByteArray) (chkQ reqQ ctxQ : ByteArray)
+    (payloadBytes outcomeBytes : ByteArray) (witnessCanonical : ByteArray := "relinc-check-v1".toUTF8)
+    : IO (ByteArray × ByteArray) := do
+  let (headOid, _) ← putObject st "statement" payloadBytes
+  let (witOid, _) ← putObject st "witness" witnessCanonical
+  let mut premOids : List Nat := []
+  for pq in premQs do
+    let rs ← sqlLines st.dbPath s!"SELECT oid FROM object WHERE q = {sqlBlobLit pq};"
+    let some r := rs.head? | storeThrow .missingPayload s!"premise q={bytesToHex pq} missing"
+    premOids := premOids ++ [r.toNat!]
+  let (eid, eq) ← putEdge st headOid premOids witOid
+  let some (chkOid, _) ← getObjectByQ? st "checker" chkQ
+    | storeThrow .missingPayload "checker missing before verdict"
+  let some (reqOid, _) ← getObjectByQ? st "request" reqQ
+    | storeThrow .missingPayload "request missing before verdict"
+  let some (ctxOid, _) ← getObjectByQ? st "context" ctxQ
+    | storeThrow .missingPayload "context missing before verdict"
+  let (outOid, _) ← putObject st "outcome" outcomeBytes
+  let (_, vq) ← putVerdict st eid chkOid reqOid ctxOid outOid
+  return (eq, vq)
+
+def lookupVerdict (st : GraphStore) (premQs : List ByteArray) (chkQ ctxQ : ByteArray)
+    : IO (Option (ByteArray × ByteArray × ByteArray)) := do
+  let some (chkOid, _) ← getObjectByQ? st "checker" chkQ | return none
+  let some (ctxOid, _) ← getObjectByQ? st "context" ctxQ | return none
+  for (eid, eq, headOid) in ← findEdgesByPremises st premQs do
+    let vrows ← sqlLines st.dbPath s!"SELECT hex(q), request, outcome FROM verdict WHERE edge = {eid} AND checker = {chkOid} AND context = {ctxOid};"
+    if let some vl := vrows.head? then
+      let vp := vl.splitOn "\t"
+      let some vq := hexToBytes? (vp.getD 0 "") | storeThrow .badForm "bad verdict q hex"
+      let reqOid := (vp.getD 1 "0").toNat!
+      let outOid := (vp.getD 2 "0").toNat!
+      let (_, reqQ, _) ← getObjectByOid st reqOid
+      let (_, outQ, outBytes) ← getObjectByOid st outOid
+      let recomp := computeVerdictQ eq chkQ reqQ ctxQ outQ
+      if recomp != vq then
+        storeThrow .badQ s!"verdict q mismatch stored={bytesToHex vq}"
+      let (_, _, headBytes) ← getObjectByOid st headOid
+      return some (vq, outBytes, headBytes)
+  return none
+
+def verifyVerdictContext (st : GraphStore) (verdictQ expectedCtxQ : ByteArray) : IO Unit := do
+  let rows ← sqlLines st.dbPath s!"SELECT context FROM verdict WHERE q = {sqlBlobLit verdictQ};"
+  let some l := rows.head? | storeThrow .missingPayload s!"verdict={bytesToHex verdictQ}"
+  let ctxOid := l.toNat!
+  let (_, actualCtxQ, _) ← getObjectByOid st ctxOid
+  if actualCtxQ != expectedCtxQ then
+    storeThrow .contextMismatch s!"expected={bytesToHex expectedCtxQ} actual={bytesToHex actualCtxQ}"
+
+def setBookmark (st : GraphStore) (slot : Nat) (bmName : String) (revOid : Nat) : IO Unit := do
+  let sql :=
+    "BEGIN IMMEDIATE;\n" ++
+    s!"DELETE FROM name WHERE slot = {slot} AND name = {sqlStrLit bmName};\n" ++
+    s!"INSERT INTO name(slot, name, oid) VALUES ({slot}, {sqlStrLit bmName}, {revOid});\n" ++
+    "COMMIT;"
+  let _ ← sqlExec st.dbPath sql
+
+def getBookmark? (st : GraphStore) (slot : Nat) (bmName : String) : IO (Option ByteArray) := do
+  let rows ← sqlLines st.dbPath s!"SELECT o.oid FROM name n JOIN object o ON n.oid = o.oid WHERE n.slot = {slot} AND n.name = {sqlStrLit bmName};"
+  let some l := rows.head? | return none
+  let (_, revQ, _) ← getObjectByOid st l.toNat!
+  return some revQ
+
+def recordEvent (st : GraphStore) (writerName : String) (op : Nat) (targetQ : ByteArray) : IO ByteArray := do
+  let (_, wQ) ← putObject st "writer" writerName.toUTF8
+  let tips ← sqlLines st.dbPath
+    s!"SELECT hex(e1.q) FROM event e1 WHERE e1.writer = {sqlStrLit writerName} AND NOT EXISTS (SELECT 1 FROM event e2 WHERE e2.writer = e1.writer AND e2.parent = e1.q) LIMIT 1;"
+  let parentQ := match tips.head? with | some h => (hexToBytes? h).getD ByteArray.empty | none => ByteArray.empty
+  let evQ := computeEventQ wQ parentQ op targetQ
+  let _ ← sqlExec st.dbPath
+    s!"INSERT OR IGNORE INTO event(q, writer, parent, op, target) VALUES ({sqlBlobLit evQ}, {sqlStrLit writerName}, {sqlBlobLit parentQ}, {op}, {sqlBlobLit targetQ});"
+  return evQ
+
+def putView (st : GraphStore) (selQ polQ semQ ctxQ byHeadQ stateBytes : ByteArray) : IO ByteArray := do
+  let vkey := computeViewKey selQ polQ semQ ctxQ byHeadQ
+  let _ ← sqlExec st.dbPath
+    s!"INSERT OR IGNORE INTO view(key, selection, policy, semantics, context, by_head, state) VALUES ({sqlBlobLit vkey}, {sqlBlobLit selQ}, {sqlBlobLit polQ}, {sqlBlobLit semQ}, {sqlBlobLit ctxQ}, {sqlBlobLit byHeadQ}, {sqlBlobLit stateBytes});"
+  return vkey
+
+def getView? (st : GraphStore) (vkey : ByteArray) : IO (Option ByteArray) := do
+  let rows ← sqlLines st.dbPath s!"SELECT hex(selection), hex(policy), hex(semantics), hex(context), hex(by_head), hex(state) FROM view WHERE key = {sqlBlobLit vkey};"
+  let some l := rows.head? | return none
+  let ps := l.splitOn "\t"
+  let some selQ := hexToBytes? (ps.getD 0 "") | storeThrow .badForm "bad view"
+  let some polQ := hexToBytes? (ps.getD 1 "") | storeThrow .badForm "bad view"
+  let some semQ := hexToBytes? (ps.getD 2 "") | storeThrow .badForm "bad view"
+  let some ctxQ := hexToBytes? (ps.getD 3 "") | storeThrow .badForm "bad view"
+  let some bhQ  := hexToBytes? (ps.getD 4 "") | storeThrow .badForm "bad view"
+  let some stB  := hexToBytes? (ps.getD 5 "") | storeThrow .badForm "bad view"
+  if computeViewKey selQ polQ semQ ctxQ bhQ != vkey then
+    storeThrow .badQ s!"view key mismatch {bytesToHex vkey}"
+  return some stB
+
+def storeContentRoot (st : GraphStore) : IO ByteArray := do
+  let objs ← sqlLines st.dbPath "SELECT kind || ':' || hex(q) FROM object ORDER BY q ASC;"
+  let edges ← sqlLines st.dbPath "SELECT hex(q) FROM edge ORDER BY q ASC;"
+  let verdicts ← sqlLines st.dbPath "SELECT hex(q) FROM verdict ORDER BY q ASC;"
+  let gnodes ← sqlLines st.dbPath "SELECT hex(h) FROM gnode ORDER BY h ASC;"
+  let views ← sqlLines st.dbPath "SELECT hex(key) FROM view ORDER BY key ASC;"
+  let canonical := (String.intercalate "\n" [
+    "O:" ++ String.intercalate "," (objs.map (·.toLower)),
+    "E:" ++ String.intercalate "," (edges.map (·.toLower)),
+    "V:" ++ String.intercalate "," (verdicts.map (·.toLower)),
+    "G:" ++ String.intercalate "," (gnodes.map (·.toLower)),
+    "W:" ++ String.intercalate "," (views.map (·.toLower))
+  ]).toUTF8
+  return sha256BA canonical
+
+/-! ### Bulk Verdict Cache (fast in-memory index over SQLite `graph-store/1`) -/
+
+def buildCacheKeyHex (premQs : List ByteArray) (chkQ ctxQ : ByteArray) : String := Id.run do
+  let mut parts : List String := [bytesToHex chkQ, bytesToHex ctxQ]
+  for pq in premQs do
+    parts := parts ++ [bytesToHex pq]
+  return String.intercalate ":" parts
+
+structure FastStoreCache where
+  /-- Maps `chkHex:ctxHex:p0:p1...` -> `(headBytes, outcomeBytes)` loaded & verified from SQLite. -/
+  entries : Std.HashMap String (ByteArray × ByteArray) := {}
+  /-- Existing `object.q` hex set (verified on load/insert). -/
+  objQs : Std.HashMap String Nat := {}
+  /-- Pending SQLite object inserts buffered for batch commit. -/
+  pendingObjs : Array (String × ByteArray) := #[]
+  /-- Pending SQLite verdict writes `(premQs, chkQ, reqQ, ctxQ, headBytes, outcomeBytes, witBytes)`. -/
+  pendingVerdicts : Array (List ByteArray × ByteArray × ByteArray × ByteArray × ByteArray × ByteArray × ByteArray) := #[]
+
+def loadFastCache (st : GraphStore) : IO FastStoreCache := do
+  let mut cache : FastStoreCache := {}
+  let objRows ← sqlLines st.dbPath "SELECT oid, kind, hex(q) FROM object;"
+  let mut oidToQ : Std.HashMap Nat ByteArray := {}
+  let mut oidToKind : Std.HashMap Nat Nat := {}
+  for r in objRows do
+    let ps := r.splitOn "\t"
+    let oid := (ps.getD 0 "0").toNat!
+    let k := (ps.getD 1 "0").toNat!
+    if let some qb := hexToBytes? (ps.getD 2 "") then
+      oidToQ := oidToQ.insert oid qb
+      oidToKind := oidToKind.insert oid k
+      cache := { cache with objQs := cache.objQs.insert (bytesToHex qb) oid }
+  -- Load edges & premises
+  let premRows ← sqlLines st.dbPath "SELECT eid, pos, node FROM prem ORDER BY eid ASC, pos ASC;"
+  let mut edgePrems : Std.HashMap Nat (List ByteArray) := {}
+  for r in premRows do
+    let ps := r.splitOn "\t"
+    let eid := (ps.getD 0 "0").toNat!
+    let nodeOid := (ps.getD 2 "0").toNat!
+    if let some pq := oidToQ.get? nodeOid then
+      let prev := edgePrems.getD eid []
+      edgePrems := edgePrems.insert eid (prev ++ [pq])
+  -- Load verdicts joined with head and outcome bytes (hex)
+  let vRows ← sqlLines st.dbPath
+    "SELECT v.edge, hex(chk.q), hex(ctx.q), hex(hd.q), hex(hd.bytes), hex(oc.q), hex(oc.bytes) FROM verdict v JOIN edge e ON v.edge = e.eid JOIN object chk ON v.checker = chk.oid JOIN object ctx ON v.context = ctx.oid JOIN object hd ON e.head = hd.oid JOIN object oc ON v.outcome = oc.oid;"
+  for r in vRows do
+    let ps := r.splitOn "\t"
+    let eid := (ps.getD 0 "0").toNat!
+    let chkH := (ps.getD 1 "").toLower
+    let ctxH := (ps.getD 2 "").toLower
+    let hdQ := (hexToBytes? (ps.getD 3 "")).getD ByteArray.empty
+    let hdB := (hexToBytes? (ps.getD 4 "")).getD ByteArray.empty
+    let ocQ := (hexToBytes? (ps.getD 5 "")).getD ByteArray.empty
+    let ocB := (hexToBytes? (ps.getD 6 "")).getD ByteArray.empty
+    if qOf "statement" hdB == hdQ && qOf "outcome" ocB == ocQ then
+      let pqs := edgePrems.getD eid []
+      let mut keyParts := [chkH, ctxH] ++ (pqs.map bytesToHex)
+      let key := String.intercalate ":" keyParts
+      cache := { cache with entries := cache.entries.insert key (hdB, ocB) }
+  return cache
+
+def flushFastCache (st : GraphStore) (cache : FastStoreCache) : IO FastStoreCache := do
+  if cache.pendingObjs.isEmpty && cache.pendingVerdicts.isEmpty then return cache
+  -- Flush pending objects first in one batch
+  if !cache.pendingObjs.isEmpty then
+    let _ ← putObjectsBatch st cache.pendingObjs.toList
+  -- Ensure all pending verdicts' objects exist, then batch SQLite script
+  if !cache.pendingVerdicts.isEmpty then
+    let mut objBatch : List (String × ByteArray) := []
+    for (pqs, chkQ, reqQ, ctxQ, hdB, ocB, witB) in cache.pendingVerdicts do
+      let _ := (pqs, chkQ, reqQ, ctxQ)
+      objBatch := ("statement", hdB) :: ("outcome", ocB) :: ("witness", witB) :: objBatch
+    let _ ← putObjectsBatch st objBatch.reverse
+    -- Write edges + verdicts in one SQLite script using scalar subqueries by q!
+    let mut stmts : List String := ["BEGIN IMMEDIATE;"]
+    for (pqs, chkQ, reqQ, ctxQ, hdB, ocB, witB) in cache.pendingVerdicts do
+      let hdQ := qOf "statement" hdB
+      let witQ := qOf "witness" witB
+      let ocQ := qOf "outcome" ocB
+      let eq := computeEdgeQ hdQ pqs witQ
+      let vq := computeVerdictQ eq chkQ reqQ ctxQ ocQ
+      let eqSql := sqlBlobLit eq
+      stmts := stmts ++ [
+        s!"INSERT OR IGNORE INTO edge(q, head, w, n) SELECT {eqSql}, h.oid, w.oid, {pqs.length} FROM object h, object w WHERE h.q = {sqlBlobLit hdQ} AND w.q = {sqlBlobLit witQ};"
+      ]
+      let mut pos := 0
+      for pq in pqs do
+        stmts := stmts ++ [
+          s!"INSERT OR IGNORE INTO prem(eid, pos, node) SELECT e.eid, {pos}, n.oid FROM edge e, object n WHERE e.q = {eqSql} AND n.q = {sqlBlobLit pq};"
+        ]
+        pos := pos + 1
+      stmts := stmts ++ [
+        s!"INSERT OR IGNORE INTO verdict(q, edge, checker, request, context, outcome) SELECT {sqlBlobLit vq}, e.eid, chk.oid, req.oid, ctx.oid, oc.oid FROM edge e, object chk, object req, object ctx, object oc WHERE e.q = {eqSql} AND chk.q = {sqlBlobLit chkQ} AND req.q = {sqlBlobLit reqQ} AND ctx.q = {sqlBlobLit ctxQ} AND oc.q = {sqlBlobLit ocQ};"
+      ]
+    stmts := stmts ++ ["COMMIT;"]
+    let _ ← sqlExec st.dbPath (String.intercalate "\n" stmts)
+  return { cache with pendingObjs := #[], pendingVerdicts := #[] }
+
+/-! ### gmap/1 Canonical Binary Radix Map (GRAPH-STORE-0 §4, CAP=64) -/
+
+def gmapCap : Nat := 64
+def gmapKlen : Nat := 32
+def gmapVlen : Nat := 32
+
+private def cmpBA (a b : ByteArray) : Ordering := Id.run do
+  let n := min a.size b.size
+  for i in [:n] do
+    let x := a.get! i
+    let y := b.get! i
+    if x < y then return .lt
+    if x > y then return .gt
+  return compare a.size b.size
+
+private def firstDiffBit (a b : ByteArray) : IO Nat := do
+  for byteIdx in [:a.size] do
+    let x := (a.get! byteIdx) ^^^ (b.get! byteIdx)
+    if x != 0 then
+      for bitInByte in [:8] do
+        let shift := UInt8.ofNat (7 - bitInByte)
+        if ((x >>> shift) &&& 1) != 0 then
+          return byteIdx * 8 + bitInByte
+  storeThrow .badForm "branch on identical keys"
+
+private def bitIsOne (k : ByteArray) (bit : Nat) : Bool :=
+  let byteIdx := bit >>> 3
+  let shift := UInt8.ofNat (7 - (bit &&& 7))
+  (((k.get! byteIdx) >>> shift) &&& 1) != 0
+
+private def commonPrefixBytes (k : ByteArray) (bit : Nat) : ByteArray := Id.run do
+  if bit == 0 then return ByteArray.empty
+  let nbytes := (bit + 7) / 8
+  let mut buf := ByteArray.empty
+  for i in [:nbytes] do
+    buf := buf.push (k.get! i)
+  let rem := bit &&& 7
+  if rem != 0 then
+    let mask := UInt8.ofNat ((0xff <<< (8 - rem)) &&& 0xff)
+    let last := buf.get! (nbytes - 1)
+    buf := buf.set! (nbytes - 1) (last &&& mask)
+  return buf
+
+def encodeGmapEmpty (klen : Nat := gmapKlen) (vlen : Nat := gmapVlen) : ByteArray :=
+  (ByteArray.mk #[0x02]) ++ u16be klen ++ u16be vlen
+
+def encodeGmapLeaf (entries : Array (ByteArray × ByteArray)) (klen : Nat := gmapKlen) (vlen : Nat := gmapVlen) : ByteArray := Id.run do
+  let mut buf := (ByteArray.mk #[0x00]) ++ u16be klen ++ u16be vlen ++ u32be entries.size
+  for (k, v) in entries do
+    buf := buf ++ k ++ v
+  return buf
+
+def encodeGmapBranch (bit count : Nat) (prefixBA leftH rightH : ByteArray) : ByteArray :=
+  (ByteArray.mk #[0x01]) ++ u16be bit ++ u64be count ++ prefixBA ++ leftH ++ rightH
+
+structure GMapStats where
+  nodesWritten : Nat := 0
+  bytesWritten : Nat := 0
+  subtreesReused : Nat := 0
+
+inductive GMapNode where
+  | empty (klen vlen : Nat)
+  | leaf (klen vlen : Nat) (entries : Array (ByteArray × ByteArray))
+  | branch (bit count : Nat) (prefixBA leftH rightH : ByteArray)
+
+def decodeGmapNode (raw : ByteArray) : IO GMapNode := do
+  if raw.isEmpty then storeThrow .badForm "empty gnode bytes"
+  let tag := raw.get! 0
+  if tag == 2 then
+    if raw.size != 5 then storeThrow .badForm "invalid empty gnode length"
+    return .empty (readU16be raw 1) (readU16be raw 3)
+  if tag == 0 then
+    if raw.size < 9 then storeThrow .badForm "truncated leaf"
+    let klen := readU16be raw 1
+    let vlen := readU16be raw 3
+    let n := readU32be raw 5
+    if n > gmapCap then storeThrow .leafCapExceeded s!"leaf_cap_exceeded: n={n} > {gmapCap}"
+    let stride := klen + vlen
+    if raw.size != 9 + n * stride then storeThrow .badForm "leaf length mismatch"
+    let mut entries := Array.mkEmpty n
+    for i in [:n] do
+      let off := 9 + i * stride
+      entries := entries.push (raw.extract off (off + klen), raw.extract (off + klen) (off + stride))
+    return .leaf klen vlen entries
+  if tag == 1 then
+    if raw.size < 75 then storeThrow .badForm "truncated branch"
+    let bit := readU16be raw 1
+    let count := readU64be raw 3
+    let plen := if bit == 0 then 0 else (bit + 7) / 8
+    if raw.size != 11 + plen + 64 then storeThrow .badForm "branch length mismatch"
+    let prefixBA := raw.extract 11 (11 + plen)
+    let leftH := raw.extract (11 + plen) (11 + plen + 32)
+    let rightH := raw.extract (11 + plen + 32) (11 + plen + 64)
+    return .branch bit count prefixBA leftH rightH
+  storeThrow .badForm s!"unknown gnode tag={tag}"
+
+private def hashGnodeCached (cacheRef? : Option (IO.Ref (Std.HashMap ByteArray ByteArray)))
+    (raw : ByteArray) : IO ByteArray := do
+  match cacheRef? with
+  | none => return sha256BA raw
+  | some cacheRef =>
+    let cache ← cacheRef.get
+    if let some h := cache.get? raw then return h
+    let h := sha256BA raw
+    cacheRef.modify (·.insert raw h)
+    return h
+
+private partial def buildGmapGo (arr : Array (ByteArray × ByteArray))
+    (nodesRef : IO.Ref (List (ByteArray × ByteArray))) (statsRef : IO.Ref GMapStats)
+    (cacheRef? : Option (IO.Ref (Std.HashMap ByteArray ByteArray)))
+    (lo hi : Nat) : IO ByteArray := do
+  let n := hi - lo
+  if n == 0 then
+    let raw := encodeGmapEmpty
+    let h ← hashGnodeCached cacheRef? raw
+    nodesRef.modify (fun acc => (h, raw) :: acc)
+    statsRef.modify (fun s => { s with nodesWritten := s.nodesWritten + 1, bytesWritten := s.bytesWritten + raw.size })
+    return h
+  if n <= gmapCap then
+    let raw := encodeGmapLeaf (arr.extract lo hi)
+    let h ← hashGnodeCached cacheRef? raw
+    nodesRef.modify (fun acc => (h, raw) :: acc)
+    statsRef.modify (fun s => { s with nodesWritten := s.nodesWritten + 1, bytesWritten := s.bytesWritten + raw.size })
+    return h
+  let b ← firstDiffBit (arr.get! lo).1 (arr.get! (hi - 1)).1
+  let mut l := lo
+  let mut r := hi
+  while l < r do
+    let m := (l + r) / 2
+    if bitIsOne (arr.get! m).1 b then r := m else l := m + 1
+  let mid := l
+  if !(lo < mid && mid < hi) then storeThrow .badForm "gmap partition failed"
+  let leftH ← buildGmapGo arr nodesRef statsRef cacheRef? lo mid
+  let rightH ← buildGmapGo arr nodesRef statsRef cacheRef? mid hi
+  let prefixBA := commonPrefixBytes (arr.get! lo).1 b
+  let raw := encodeGmapBranch b n prefixBA leftH rightH
+  let h ← hashGnodeCached cacheRef? raw
+  nodesRef.modify (fun acc => (h, raw) :: acc)
+  statsRef.modify (fun s => { s with nodesWritten := s.nodesWritten + 1, bytesWritten := s.bytesWritten + raw.size })
+  return h
+
+def buildGmapInMem (kv : List (ByteArray × ByteArray))
+    (cacheRef? : Option (IO.Ref (Std.HashMap ByteArray ByteArray)) := none) :
+    IO (ByteArray × List (ByteArray × ByteArray) × GMapStats) := do
+  let arr := kv.toArray.qsort (fun a b => cmpBA a.1 b.1 == .lt)
+  for (k, v) in arr do
+    if k.size != gmapKlen || v.size != gmapVlen then
+      storeThrow .badForm s!"invalid klen={k.size} vlen={v.size}"
+  let nodesRef ← IO.mkRef ([] : List (ByteArray × ByteArray))
+  let statsRef ← IO.mkRef ({} : GMapStats)
+  let root ← buildGmapGo arr nodesRef statsRef cacheRef? 0 arr.size
+  return (root, ← nodesRef.get, ← statsRef.get)
+
+def buildGmap (st : GraphStore) (kv : List (ByteArray × ByteArray))
+    (cacheRef? : Option (IO.Ref (Std.HashMap ByteArray ByteArray)) := none) : IO (ByteArray × GMapStats) := do
+  let (root, nodes, _) ← buildGmapInMem kv cacheRef?
+  -- Deduplicate this build first, then probe only its nodes. Scanning the whole
+  -- gnode table once per cut is quadratic on the production conversion.
+  let mut unique : List (ByteArray × ByteArray) := []
+  let mut seen : Std.HashSet String := {}
+  for (h, raw) in nodes do
+    let hh := bytesToHex h
+    if !seen.contains hh then
+      seen := seen.insert hh
+      unique := (h, raw) :: unique
+  unique := unique.reverse
+  let wanted := String.intercalate "," (unique.map fun (h, _) => sqlBlobLit h)
+  let existingRows ← sqlLines st.dbPath s!"SELECT hex(h) FROM gnode WHERE h IN ({wanted});"
+  let mut existing : Std.HashSet String := {}
+  for r in existingRows do existing := existing.insert r.toLower
+  let mut stmts : List String := ["BEGIN IMMEDIATE;"]
+  let mut written := 0
+  let mut writtenBytes := 0
+  let mut reused := 0
+  for (h, raw) in unique do
+    let hh := bytesToHex h
+    if existing.contains hh then
+      reused := reused + 1
+    else
+      stmts := stmts ++ [s!"INSERT OR IGNORE INTO gnode(h, bytes) VALUES ({sqlBlobLit h}, {sqlBlobLit raw});"]
+      written := written + 1
+      writtenBytes := writtenBytes + raw.size
+  stmts := stmts ++ ["COMMIT;"]
+  if written > 0 then
+    let _ ← sqlExec st.dbPath (String.intercalate "\n" stmts)
+  return (root, { nodesWritten := written, bytesWritten := writtenBytes, subtreesReused := reused })
+
+/-- Layer-1 durability boundary for callers that fsync a graph database. -/
+def checkpointGraphStore (dbPath : String) : IO Unit := do
+  let _ ← sqlExec dbPath "PRAGMA wal_checkpoint(FULL);"
+  return ()
+
+/-- Landing node bytes, one transaction. The text returned is the gnode key.
+    Callers above this module pass bytes and use that text; they do not hash. -/
+def putGnodes (st : GraphStore) (raws : List ByteArray) : IO (List String) := do
+  if raws.isEmpty then return []
+  let mut stmts : List String := ["BEGIN IMMEDIATE;"]
+  let mut keys : List String := []
+  for raw in raws do
+    let h := sha256BA raw
+    keys := bytesToHex h :: keys
+    stmts := s!"INSERT OR IGNORE INTO gnode(h, bytes) VALUES ({sqlBlobLit h}, {sqlBlobLit raw});" :: stmts
+  stmts := "COMMIT;" :: stmts
+  writeSessionExec st (String.intercalate "\n" stmts.reverse) s!"putGnodes n={raws.length}"
+  return keys.reverse
+
+def getGnode (st : GraphStore) (hHex : String) : IO ByteArray := do
+  let some h := hexToBytes? hHex | storeThrow .badForm s!"gnode hex {hHex}"
+  let rows ← readSessionLines st s!"SELECT hex(bytes) FROM gnode WHERE h = {sqlBlobLit h};" s!"gnode={hHex}"
+  let some line := rows.head? | storeThrow .missingPayload s!"gnode={hHex}"
+  let some raw := hexToBytes? line | storeThrow .badForm s!"gnode bytes {hHex}"
+  if sha256BA raw != h then storeThrow .badQ s!"gnode={hHex} corrupt"
+  return raw
+
+def loadGnodesMap (st : GraphStore) : IO (Std.HashMap String ByteArray) := do
+  let rows ← sqlLines st.dbPath "SELECT hex(h), hex(bytes) FROM gnode;"
+  let mut m : Std.HashMap String ByteArray := {}
+  for r in rows do
+    let ps := r.splitOn "\t"
+    let hh := (ps.getD 0 "").toLower
+    if let some raw := hexToBytes? (ps.getD 1 "") then
+      m := m.insert hh raw
+  return m
+
+def getGnodeVerified (nodes : Std.HashMap String ByteArray) (h : ByteArray) : IO ByteArray := do
+  let hh := bytesToHex h
+  let some raw := nodes.get? hh
+    | storeThrow .missingPayload s!"gnode={hh}"
+  if sha256BA raw != h then
+    storeThrow .badQ s!"gnode={hh} corrupt"
+  return raw
+
+partial def gmapEntriesWith (nodes : Std.HashMap String ByteArray) (h : ByteArray)
+    (audit : Bool := true) : IO (List (ByteArray × ByteArray)) := do
+  let raw ← getGnodeVerified nodes h
+  match ← decodeGmapNode raw with
+  | .empty _ _ => return []
+  | .leaf _ _ entries =>
+    if audit then
+      for i in [1:entries.size] do
+        if cmpBA (entries.get! (i - 1)).1 (entries.get! i).1 != .lt then
+          storeThrow .badForm "unsorted or duplicate gmap keys"
+    return entries.toList
+  | .branch _ _ _ l r =>
+    return (← gmapEntriesWith nodes l audit) ++ (← gmapEntriesWith nodes r audit)
+
+def gmapAudit (st : GraphStore) (rootH : ByteArray) : IO Unit := do
+  let nodes ← loadGnodesMap st
+  let _ ← gmapEntriesWith nodes rootH true
+
+def gmapEntries (st : GraphStore) (rootH : ByteArray) : IO (List (ByteArray × ByteArray)) := do
+  let nodes ← loadGnodesMap st
+  gmapEntriesWith nodes rootH true
+
+
+private def fetchGnodes (st : GraphStore) (hs : List ByteArray) : IO (List (ByteArray × ByteArray)) := do
+  if hs.isEmpty then return []
+  let wanted := String.intercalate "," (hs.map sqlBlobLit)
+  let rows ← sqlLines st.dbPath s!"SELECT hex(h), hex(bytes) FROM gnode WHERE h IN ({wanted});"
+  rows.mapM fun line => do
+    match line.splitOn "\t" with
+    | [hh, rawHex] =>
+      let some h := hexToBytes? hh | storeThrow .badForm "invalid gnode hash hex"
+      let some raw := hexToBytes? rawHex | storeThrow .badForm "invalid gnode bytes hex"
+      if sha256BA raw != h then storeThrow .badQ s!"gnode={hh} corrupt"
+      return (h, raw)
+    | _ => storeThrow .badForm "invalid gnode row"
+
+/-- Load only the nodes reachable below one root, in breadth-first batches. The
+    older whole-table loader is fine for the small seam stores; conversion of a
+    production copy must not reread every gnode for every cut. -/
+def loadGnodesBelow (st : GraphStore) (rootH : ByteArray) : IO (Std.HashMap String ByteArray) := do
+  let mapRef ← IO.mkRef ({} : Std.HashMap String ByteArray)
+  let frontierRef ← IO.mkRef [rootH]
+  while !(← frontierRef.get).isEmpty do
+    let frontier := (← frontierRef.get).reverse
+    frontierRef.set []
+    let rows ← fetchGnodes st frontier
+    if rows.length != frontier.length then
+      storeThrow .missingPayload "reachable gnode batch"
+    for (h, raw) in rows do
+      let hh := bytesToHex h
+      if !(← mapRef.get).contains hh then
+        mapRef.modify (·.insert hh raw)
+        match ← decodeGmapNode raw with
+        | .branch _ _ _ left right => frontierRef.modify (fun acc => left :: right :: acc)
+        | _ => pure ()
+  return ← mapRef.get
+
+def gmapEntriesBelow (st : GraphStore) (rootH : ByteArray) : IO (List (ByteArray × ByteArray)) := do
+  let nodes ← loadGnodesBelow st rootH
+  gmapEntriesWith nodes rootH true
+
+structure GMapDiffResult where
+  added : List (ByteArray × ByteArray)
+  changed : List (ByteArray × ByteArray × ByteArray)
+  removed : List (ByteArray × ByteArray)
+  subtreesSkipped : Nat
+
+partial def gmapDiff (st : GraphStore) (rootA? : Option ByteArray) (rootB : ByteArray) : IO GMapDiffResult := do
+  let nodes ← loadGnodesMap st
+  match rootA? with
+  | none =>
+    let eb ← gmapEntriesWith nodes rootB true
+    return { added := eb, changed := [], removed := [], subtreesSkipped := 0 }
+  | some rootA =>
+    let skippedRef ← IO.mkRef (0 : Nat)
+    let addRef ← IO.mkRef ([] : List (ByteArray × ByteArray))
+    let chgRef ← IO.mkRef ([] : List (ByteArray × ByteArray × ByteArray))
+    let remRef ← IO.mkRef ([] : List (ByteArray × ByteArray))
+    let rec walk (ha hb : ByteArray) : IO Unit := do
+      if ha == hb then
+        skippedRef.modify (· + 1)
+        return
+      let na ← decodeGmapNode (← getGnodeVerified nodes ha)
+      let nb ← decodeGmapNode (← getGnodeVerified nodes hb)
+      match na, nb with
+      | .branch bA _ pA lA rA, .branch bB _ pB lB rB =>
+        if bA == bB && pA == pB then
+          walk lA lB
+          walk rA rB
+          return
+      | _, _ => pure ()
+      let ea ← gmapEntriesWith nodes ha true
+      let eb ← gmapEntriesWith nodes hb true
+      let mut mapA : Std.HashMap String (ByteArray × ByteArray) := {}
+      let mut mapB : Std.HashMap String (ByteArray × ByteArray) := {}
+      for (k, v) in ea do mapA := mapA.insert (bytesToHex k) (k, v)
+      for (k, v) in eb do mapB := mapB.insert (bytesToHex k) (k, v)
+      for (kh, (k, va)) in mapA.toList do
+        match mapB.get? kh with
+        | none => remRef.modify (fun acc => (k, va) :: acc)
+        | some (_, vb) => if va != vb then chgRef.modify (fun acc => (k, va, vb) :: acc)
+      for (kh, (k, vb)) in mapB.toList do
+        if !mapA.contains kh then
+          addRef.modify (fun acc => (k, vb) :: acc)
+    walk rootA rootB
+    return {
+      added := (← addRef.get).reverse
+      changed := (← chgRef.get).reverse
+      removed := (← remRef.get).reverse
+      subtreesSkipped := ← skippedRef.get
+    }
+
+/-! ### GRAPH-STORE-0 §11 & gmap/1 Acceptance Selftest -/
+
+
+/-! ### LAND-SCALE-0 r21 fact rows as objects plus one gmap root per cut -/
+
+structure LandFactNode where
+  idQ : String
+  provenance : String
+  kind : String
+  role : String
+  label : String
+  deriving BEq
+
+structure LandFactEdge where
+  relation : String
+  fromQ : String
+  toQ : String
+  provenance : String
+  deriving BEq
+
+private def nulBytes (s : String) : ByteArray := s.toUTF8.push 0x00
+
+private def lpField (s : String) : ByteArray :=
+  u32be s.toUTF8.size ++ s.toUTF8
+
+private def lpRead (bs : ByteArray) (off : Nat) : IO (String × Nat) := do
+  if off + 4 > bs.size then storeThrow .badForm "truncated land object length"
+  let n := readU32be bs off
+  let stop := off + 4 + n
+  if stop > bs.size then storeThrow .badForm "truncated land object field"
+  let some s := String.fromUTF8? (bs.extract (off + 4) stop)
+    | storeThrow .badForm "land object field is not UTF-8"
+  return (s, stop)
+
+def canonicalLandNode (row : LandFactNode) : ByteArray :=
+  nulBytes "land-node/1" ++ lpField row.idQ ++ lpField row.provenance ++
+    lpField row.kind ++ lpField row.role ++ lpField row.label
+
+def canonicalLandEdge (row : LandFactEdge) : ByteArray :=
+  nulBytes "land-edge/1" ++ lpField row.relation ++ lpField row.fromQ ++
+    lpField row.toQ ++ lpField row.provenance
+
+private def readLandHeader (bs : ByteArray) (tag : String) : IO Unit := do
+  let header := nulBytes tag
+  if bs.size < header.size || bs.extract 0 header.size != header then
+    storeThrow .badForm s!"bad {tag} object header"
+
+def decodeLandNode (bs : ByteArray) : IO LandFactNode := do
+  readLandHeader bs "land-node/1"
+  let start := (nulBytes "land-node/1").size
+  let (idQ, a) ← lpRead bs start
+  let (provenance, b) ← lpRead bs a
+  let (kind, c) ← lpRead bs b
+  let (role, d) ← lpRead bs c
+  let (label, e) ← lpRead bs d
+  if e != bs.size then storeThrow .badForm "trailing bytes in land-node object"
+  return ⟨idQ, provenance, kind, role, label⟩
+
+def decodeLandEdge (bs : ByteArray) : IO LandFactEdge := do
+  readLandHeader bs "land-edge/1"
+  let start := (nulBytes "land-edge/1").size
+  let (relation, a) ← lpRead bs start
+  let (fromQ, b) ← lpRead bs a
+  let (toQ, c) ← lpRead bs b
+  let (provenance, d) ← lpRead bs c
+  if d != bs.size then storeThrow .badForm "trailing bytes in land-edge object"
+  return ⟨relation, fromQ, toQ, provenance⟩
+
+def landNodeKey (idQ provenance : String) : ByteArray :=
+  sha256BA (nulBytes "land-node-key/1" ++ lpField idQ ++ lpField provenance)
+
+def landEdgeKey (relation fromQ toQ provenance : String) : ByteArray :=
+  sha256BA (nulBytes "land-edge-key/1" ++ lpField relation ++ lpField fromQ ++
+    lpField toQ ++ lpField provenance)
+
+def landNodeQ (row : LandFactNode) : ByteArray := qOf "land-node" (canonicalLandNode row)
+
+def landEdgeQ (row : LandFactEdge) : ByteArray := qOf "land-edge" (canonicalLandEdge row)
+
+private def sortedSigs (xs : List String) : List String :=
+  (xs.toArray.qsort (· < ·)).toList
+
+def landNodeSigs (rows : List LandFactNode) : List String :=
+  sortedSigs (rows.map (fun row => bytesToHex (canonicalLandNode row)))
+
+def landEdgeSigs (rows : List LandFactEdge) : List String :=
+  sortedSigs (rows.map (fun row => bytesToHex (canonicalLandEdge row)))
+
+private def utf8OfHex (hex : String) : IO String := do
+  let some bs := hexToBytes? hex | storeThrow .badForm "invalid hex in fact row"
+  let some s := String.fromUTF8? bs | storeThrow .badForm "invalid UTF-8 in fact row"
+  return s
+
+def readLegacyFactNodes (st : GraphStore) (cut : String) : IO (List LandFactNode) := do
+  let rows ← sqlLines st.dbPath s!"SELECT hex(id_q),hex(provenance),hex(kind),hex(role),hex(label) FROM fact_node WHERE cut={sqlStrLit cut} ORDER BY id_q,provenance,kind,role,label;"
+  rows.mapM fun line => do
+    match line.splitOn "\t" with
+    | [a, b, c, d, e] =>
+      return ⟨← utf8OfHex a, ← utf8OfHex b, ← utf8OfHex c, ← utf8OfHex d, ← utf8OfHex e⟩
+    | _ => storeThrow .badForm "invalid legacy fact_node row"
+
+def readLegacyFactEdges (st : GraphStore) (cut : String) : IO (List LandFactEdge) := do
+  let rows ← sqlLines st.dbPath s!"SELECT hex(relation),hex(from_q),hex(to_q),hex(provenance) FROM fact_edge WHERE cut={sqlStrLit cut} ORDER BY relation,from_q,to_q,provenance;"
+  rows.mapM fun line => do
+    match line.splitOn "\t" with
+    | [a, b, c, d] =>
+      return ⟨← utf8OfHex a, ← utf8OfHex b, ← utf8OfHex c, ← utf8OfHex d⟩
+    | _ => storeThrow .badForm "invalid legacy fact_edge row"
+
+def legacyFactCuts (st : GraphStore) : IO (List String) := do
+  sqlLines st.dbPath "SELECT cut FROM fact_node UNION SELECT cut FROM fact_edge ORDER BY cut;"
+
+private def foldLandRowHash (h : ByteArray) (tag : UInt8) (canonical : ByteArray) : ByteArray :=
+  sha256BA (h ++ ByteArray.mk #[tag] ++ u32be canonical.size ++ canonical)
+
+private def landRowsQFromSigs (nodeSigs edgeSigs : List String) : ByteArray := Id.run do
+  let mut bytes := nulBytes "land-cut-rows/2"
+  for sig in nodeSigs do
+    bytes := bytes ++ lpField ("n" ++ sig)
+  for sig in edgeSigs do
+    bytes := bytes ++ lpField ("e" ++ sig)
+  return sha256BA bytes
+
+def landRowsQ (nodes : List LandFactNode) (edges : List LandFactEdge) : ByteArray :=
+  landRowsQFromSigs (landNodeSigs nodes) (landEdgeSigs edges)
+
+/-- Conversion-row memo. Most landing rows repeat byte-for-byte across cuts;
+    their object q and gmap key must not be rehashed once per cut. -/
+structure LandRowCache where
+  node : Std.HashMap ByteArray (ByteArray × ByteArray) := {}
+  edge : Std.HashMap ByteArray (ByteArray × ByteArray) := {}
+
+private def prepareLandRows (nodes : List LandFactNode) (edges : List LandFactEdge)
+    (seen0 : Std.HashSet String) (cache0 : LandRowCache) :
+    List (String × ByteArray) × List (ByteArray × ByteArray) × Std.HashSet String × LandRowCache := Id.run do
+  let mut items : List (String × ByteArray) := []
+  let mut entries : List (ByteArray × ByteArray) := []
+  let mut seen := seen0
+  let mut cache := cache0
+  for row in nodes do
+    let bytes := canonicalLandNode row
+    let (q, key, cache1) := match cache.node.get? bytes with
+      | some pair => (pair.1, pair.2, cache)
+      | none =>
+        let q := qOf "land-node" bytes
+        let key := landNodeKey row.idQ row.provenance
+        (q, key, { cache with node := cache.node.insert bytes (q, key) })
+    cache := cache1
+    let qh := bytesToHex q
+    if !seen.contains qh then
+      seen := seen.insert qh
+      items := ("land-node", bytes) :: items
+    entries := (key, q) :: entries
+  for row in edges do
+    let bytes := canonicalLandEdge row
+    let (q, key, cache1) := match cache.edge.get? bytes with
+      | some pair => (pair.1, pair.2, cache)
+      | none =>
+        let q := qOf "land-edge" bytes
+        let key := landEdgeKey row.relation row.fromQ row.toQ row.provenance
+        (q, key, { cache with edge := cache.edge.insert bytes (q, key) })
+    cache := cache1
+    let qh := bytesToHex q
+    if !seen.contains qh then
+      seen := seen.insert qh
+      items := ("land-edge", bytes) :: items
+    entries := (key, q) :: entries
+  return (items.reverse, entries.reverse, seen, cache)
+
+private structure LandCutState where
+  root : ByteArray
+  rowsQ : ByteArray
+  recipeQ : ByteArray
+
+private def landCutState? (st : GraphStore) (cut : String) : IO (Option LandCutState) := do
+  let rows ← sqlLines st.dbPath s!"SELECT hex(root),hex(rows_q),hex(recipe_q) FROM land_cut WHERE cut={sqlStrLit cut};"
+  match rows with
+  | [] => return none
+  | [line] =>
+    match line.splitOn "\t" with
+    | [root, rowsQ, recipeQ] =>
+      let some rootB := hexToBytes? root | storeThrow .badForm "invalid land_cut root"
+      let some rowsB := hexToBytes? rowsQ | storeThrow .badForm "invalid land_cut rows_q"
+      let some recipeB := hexToBytes? recipeQ | storeThrow .badForm "invalid land_cut recipe_q"
+      return some ⟨rootB, rowsB, recipeB⟩
+    | _ => storeThrow .badForm "invalid land_cut row"
+  | _ => storeThrow .badForm "duplicate land_cut row"
+
+private def landObjectMap (st : GraphStore) (qs : List ByteArray) : IO (Std.HashMap String (Nat × ByteArray)) := do
+  if qs.isEmpty then return {}
+  let wanted := String.intercalate "," (qs.map sqlBlobLit)
+  let rows ← sqlLines st.dbPath s!"SELECT kind, hex(q), hex(bytes) FROM object WHERE q IN ({wanted});"
+  let mut out : Std.HashMap String (Nat × ByteArray) := {}
+  for line in rows do
+    match line.splitOn "\t" with
+    | [kindText, qhex, bytesHex] =>
+      let kc := kindText.toNat!
+      let kname := codeKindName kc
+      let some q := hexToBytes? qhex | storeThrow .badForm "invalid land object q"
+      let some bytes := hexToBytes? bytesHex | storeThrow .badForm "invalid land object bytes"
+      if kname.isEmpty then storeThrow .unknownKind s!"kind_code={kc}"
+      if qOf kname bytes != q then storeThrow .badQ s!"q={qhex} bytes corrupted on read"
+      out := out.insert qhex.toLower (kc, bytes)
+    | _ => storeThrow .badForm "invalid land object row"
+  return out
+
+/-- Decode every object referenced by a cut's gmap root. Keys are recomputed from
+    the decoded row, so a value planted under the wrong key refuses. -/
+def landCutRows (st : GraphStore) (cut : String) : IO (List LandFactNode × List LandFactEdge × ByteArray) := do
+  let some state ← landCutState? st cut | storeThrow .missingPayload s!"land_cut={cut}"
+  let entries ← gmapEntriesBelow st state.root
+  let objects ← landObjectMap st (entries.map Prod.snd)
+  let mut nodes : List LandFactNode := []
+  let mut edges : List LandFactEdge := []
+  for (key, q) in entries do
+    let some (kc, bytes) := objects.get? (bytesToHex q)
+      | storeThrow .missingPayload s!"land object {bytesToHex q}"
+    if kc == 23 then
+      let row ← decodeLandNode bytes
+      if canonicalLandNode row != bytes then storeThrow .badForm "noncanonical land-node object"
+      if landNodeKey row.idQ row.provenance != key then storeThrow .badQ "land-node under wrong gmap key"
+      nodes := row :: nodes
+    else if kc == 24 then
+      let row ← decodeLandEdge bytes
+      if canonicalLandEdge row != bytes then storeThrow .badForm "noncanonical land-edge object"
+      if landEdgeKey row.relation row.fromQ row.toQ row.provenance != key then
+        storeThrow .badQ "land-edge under wrong gmap key"
+      edges := row :: edges
+    else
+      storeThrow .badQ s!"land gmap value kind={kc}"
+  return (nodes.reverse, edges.reverse, state.root)
+
+/-- Read a missing cut as empty. Writers create the root on their first row;
+    readers of a cut that has not yet produced facts must see the empty relation. -/
+def landCutRowsOrEmpty (st : GraphStore) (cut : String) : IO (List LandFactNode × List LandFactEdge) := do
+  match ← landCutState? st cut with
+  | none => return ([], [])
+  | some _ =>
+    let (nodes, edges, _) ← landCutRows st cut
+    return (nodes, edges)
+
+/-- Differential against already-known canonical row signatures. Keeping only
+    the signatures lets the conversion release the legacy row values before the
+    readback pass. -/
+def validateLandFactSigs (nodeSigs edgeSigs : List String) (nodeCount edgeCount : Nat)
+    (st : GraphStore) (cut : String) : IO (Nat × Nat × ByteArray) := do
+  let (nodes, edges, root) ← landCutRows st cut
+  if landNodeSigs nodes != nodeSigs then
+    storeThrow .contextMismatch s!"land-node differential failed cut={cut}"
+  if landEdgeSigs edges != edgeSigs then
+    storeThrow .contextMismatch s!"land-edge differential failed cut={cut}"
+  return (nodeCount, edgeCount, root)
+
+/-- Differential for one cut: rows read back from its root equal that cut's rows
+    in the legacy tables, as unordered row sets. -/
+def validateLandFactCut (source st : GraphStore) (cut : String) : IO (Nat × Nat × ByteArray) := do
+  let legacyNodes ← readLegacyFactNodes source cut
+  let legacyEdges ← readLegacyFactEdges source cut
+  validateLandFactSigs (landNodeSigs legacyNodes) (landEdgeSigs legacyEdges)
+    legacyNodes.length legacyEdges.length st cut
+
+structure LandConvertStats where
+  cut : String
+  nodes : Nat
+  edges : Nat
+  objectsTried : Nat
+  root : ByteArray
+  rowsQ : ByteArray
+  skipped : Bool
+  gmap : GMapStats
+
+def landConversionRecipeBytes : ByteArray :=
+  ("land-objects-conversion/1\n" ++
+   "node=land-node/1 length-prefixed id_q provenance kind role label\n" ++
+   "edge=land-edge/1 length-prefixed relation from_q to_q provenance\n" ++
+   "node-key=sha256(land-node-key/1 NUL lp(id_q) lp(provenance))\n" ++
+   "edge-key=sha256(land-edge-key/1 NUL lp(relation) lp(from_q) lp(to_q) lp(provenance))\n" ++
+   "rows=sha256 over sorted canonical node row bytes then sorted canonical edge row bytes\n").toUTF8
+
+/-- Additively convert one cut. A prior root with the same rows q and conversion
+    recipe is the fixed point and is not rebuilt. -/
+def convertLandFactCut (source st : GraphStore) (cut : String) (recipeQ : ByteArray)
+    (seenObjects : IO.Ref (Std.HashSet String)) (rowCache : IO.Ref LandRowCache)
+    (gmapCache : IO.Ref (Std.HashMap ByteArray ByteArray)) : IO LandConvertStats := do
+  let nodes ← readLegacyFactNodes source cut
+  let edges ← readLegacyFactEdges source cut
+  let nodeSigs := landNodeSigs nodes
+  let edgeSigs := landEdgeSigs edges
+  let rowsQ := landRowsQFromSigs nodeSigs edgeSigs
+  if let some prior ← landCutState? st cut then
+    if prior.rowsQ == rowsQ && prior.recipeQ == recipeQ then
+      return ⟨cut, nodes.length, edges.length, 0, prior.root, rowsQ, true, ⟨0, 0, 0⟩⟩
+  let (items, entries, seenNow, cacheNow) := prepareLandRows nodes edges (← seenObjects.get) (← rowCache.get)
+  let _ ← putObjectsBatch st items
+  seenObjects.set seenNow
+  rowCache.set cacheNow
+  let (root, gstats) ← buildGmap st entries (some gmapCache)
+  let _ ← sqlExec st.dbPath (".bail on\nBEGIN IMMEDIATE;\n" ++
+    s!"INSERT INTO land_cut(cut,root,rows_q,recipe_q,node_rows,edge_rows) VALUES ({sqlStrLit cut},{sqlBlobLit root},{sqlBlobLit rowsQ},{sqlBlobLit recipeQ},{nodes.length},{edges.length}) " ++
+    s!"ON CONFLICT(cut) DO UPDATE SET root=excluded.root,rows_q=excluded.rows_q,recipe_q=excluded.recipe_q,node_rows=excluded.node_rows,edge_rows=excluded.edge_rows;\nCOMMIT;")
+  let _ ← validateLandFactSigs nodeSigs edgeSigs nodes.length edges.length st cut
+  return ⟨cut, nodes.length, edges.length, items.length, root, rowsQ, false, gstats⟩
+
+/-- Insert fact rows through the object seam. Existing map keys keep their first
+    row, matching the legacy ON CONFLICT DO NOTHING primary-key rule; edges carry
+    their whole tuple in the key because that was the legacy primary key. -/
+def putLandFactRows (st : GraphStore) (cut : String) (recipeQ : ByteArray)
+    (nodesIn : List LandFactNode) (edgesIn : List LandFactEdge) : IO ByteArray := do
+  let prior ← landCutState? st cut
+  let (oldNodes, oldEdges, oldEntries, priorRoot) ← match prior with
+    | some state => do
+      let (ns, es, _) ← landCutRows st cut
+      pure (ns, es, ← gmapEntriesBelow st state.root, some state.root)
+    | none => pure ([], [], [], none)
+  let mut known : Std.HashSet String := {}
+  for (key, _) in oldEntries do known := known.insert (bytesToHex key)
+  let mut nodesRev : List LandFactNode := []
+  for row in nodesIn do
+    let kh := bytesToHex (landNodeKey row.idQ row.provenance)
+    if !known.contains kh then
+      known := known.insert kh
+      nodesRev := row :: nodesRev
+  let nodes := nodesRev.reverse
+  let mut edgesRev : List LandFactEdge := []
+  for row in edgesIn do
+    let kh := bytesToHex (landEdgeKey row.relation row.fromQ row.toQ row.provenance)
+    if !known.contains kh then
+      known := known.insert kh
+      edgesRev := row :: edgesRev
+  let edges := edgesRev.reverse
+  if nodes.isEmpty && edges.isEmpty then
+    if let some root := priorRoot then return root
+  let (items, added, _, _) := prepareLandRows nodes edges ({} : Std.HashSet String) {}
+  let _ ← putObjectsBatch st items
+  let (root, _) ← buildGmap st (oldEntries ++ added)
+  let allNodes := oldNodes ++ nodes
+  let allEdges := oldEdges ++ edges
+  let rowsQ := landRowsQ allNodes allEdges
+  let _ ← sqlExec st.dbPath (".bail on\nBEGIN IMMEDIATE;\n" ++
+    s!"INSERT INTO land_cut(cut,root,rows_q,recipe_q,node_rows,edge_rows) VALUES ({sqlStrLit cut},{sqlBlobLit root},{sqlBlobLit rowsQ},{sqlBlobLit recipeQ},{allNodes.length},{allEdges.length}) " ++
+    s!"ON CONFLICT(cut) DO UPDATE SET root=excluded.root,rows_q=excluded.rows_q,recipe_q=excluded.recipe_q,node_rows=excluded.node_rows,edge_rows=excluded.edge_rows;\nCOMMIT;")
+  return root
+
+def landRangeDone? (st : GraphStore) (inputQ recipeQ : ByteArray) (start count : Nat) : IO Bool := do
+  let rows ← sqlLines st.dbPath s!"SELECT 1 FROM land_conversion WHERE input_q={sqlBlobLit inputQ} AND recipe_q={sqlBlobLit recipeQ} AND range_start={start} AND range_count={count} LIMIT 1;"
+  return !rows.isEmpty
+
+def markLandRange (st : GraphStore) (inputQ recipeQ : ByteArray) (start count : Nat) : IO Unit := do
+  let _ ← sqlExec st.dbPath s!"INSERT OR IGNORE INTO land_conversion(input_q,recipe_q,range_start,range_count) VALUES ({sqlBlobLit inputQ},{sqlBlobLit recipeQ},{start},{count});"
+
+def landConvertedCuts (st : GraphStore) : IO (List String) := do
+  sqlLines st.dbPath "SELECT cut FROM land_cut ORDER BY cut;"
+
+/-- Merge one converted shard. Object and gmap rows are content-addressed, so
+    rows common to shards merge by q/h; the cut index rows are disjoint by
+    construction in the parallel conversion. -/
+def mergeLandStorePart (st : GraphStore) (partPath : String) : IO Unit := do
+  let part := sqlStrLit partPath
+  let sql := s!"ATTACH {part} AS src;\n" ++
+    "BEGIN IMMEDIATE;\n" ++
+    "INSERT OR IGNORE INTO object(kind,q,bytes,recipe) SELECT kind,q,bytes,recipe FROM src.object;\n" ++
+    "INSERT OR IGNORE INTO gnode(h,bytes) SELECT h,bytes FROM src.gnode;\n" ++
+    "INSERT OR IGNORE INTO land_cut(cut,root,rows_q,recipe_q,node_rows,edge_rows) SELECT cut,root,rows_q,recipe_q,node_rows,edge_rows FROM src.land_cut;\n" ++
+    "INSERT OR IGNORE INTO land_conversion(input_q,recipe_q,range_start,range_count) SELECT input_q,recipe_q,range_start,range_count FROM src.land_conversion;\n" ++
+    "COMMIT;\n" ++
+    "DETACH src;"
+  let _ ← sqlExec st.dbPath sql
+
+def landGnodeCount (st : GraphStore) : IO Nat := do
+  let rows ← sqlLines st.dbPath "SELECT count(*) FROM gnode;"
+  return (rows.headD "0").toNat!
+
+/-- Count objects in the two landing fact kinds. -/
+def landObjectCount (st : GraphStore) : IO Nat := do
+  let rows ← sqlLines st.dbPath "SELECT count(*) FROM object WHERE kind IN (23,24);"
+  return (rows.headD "0").toNat!
+
+
+private def landObjectKind? (code : String) : Option String :=
+  match code with
+  | "13" => some "recipe"
+  | "23" => some "land-node"
+  | "24" => some "land-edge"
+  | _ => none
+
+private def importLandObjectsChecked (st : GraphStore) (source : String) : IO Nat := do
+  let badRecipes ← sqlLines source "SELECT count(*) FROM object WHERE recipe IS NOT NULL;"
+  if (badRecipes.headD "0").toNat! != 0 then
+    throw (IO.userError "converted object recipes must be empty in the reusable conversion")
+  let countRows ← sqlLines source "SELECT count(*) FROM object;"
+  let total := (countRows.headD "0").toNat!
+  let batch := 128
+  let batches := (total + batch - 1) / batch
+  let mut offset := 0
+  let mut imported := 0
+  for _ in [:batches] do
+    let rows ← sqlLines source s!"SELECT kind,hex(q),hex(bytes) FROM object ORDER BY oid LIMIT {batch} OFFSET {offset};"
+    let mut items : List (String × ByteArray) := []
+    for line in rows do
+      let parts := line.splitOn "\t"
+      if parts.length != 3 then throw (IO.userError s!"invalid converted object row width {parts.length}")
+      let some kind := landObjectKind? parts[0]! | throw (IO.userError s!"unknown converted object kind {parts[0]!}")
+      let some bytes := hexToBytes? parts[2]! | throw (IO.userError "invalid converted object bytes hex")
+      let q := qOf kind bytes
+      if bytesToHex q != parts[1]!.toLower then
+        throw (IO.userError s!"converted object q mismatch kind={parts[0]!} q={parts[1]!}")
+      items := items ++ [(kind, bytes)]
+    discard <| putObjectsBatch st items
+    imported := imported + rows.length
+    offset := offset + rows.length
+  return imported
+
+private def importLandGnodesChecked (st : GraphStore) (source : String) : IO Nat := do
+  let countRows ← sqlLines source "SELECT count(*) FROM gnode;"
+  let total := (countRows.headD "0").toNat!
+  let batch := 128
+  let batches := (total + batch - 1) / batch
+  let mut offset := 0
+  let mut imported := 0
+  for _ in [:batches] do
+    let rows ← sqlLines source s!"SELECT hex(h),hex(bytes) FROM gnode ORDER BY h LIMIT {batch} OFFSET {offset};"
+    let mut stmts : List String := ["BEGIN IMMEDIATE;"]
+    for line in rows do
+      let parts := line.splitOn "\t"
+      if parts.length != 2 then throw (IO.userError s!"invalid converted gnode row width {parts.length}")
+      let some h := hexToBytes? parts[0]! | throw (IO.userError "invalid converted gnode hash hex")
+      let some bytes := hexToBytes? parts[1]! | throw (IO.userError "invalid converted gnode bytes hex")
+      if sha256BA bytes != h then
+        throw (IO.userError s!"converted gnode digest mismatch h={parts[0]!}")
+      stmts := stmts ++ [s!"INSERT OR IGNORE INTO gnode(h,bytes) VALUES ({sqlBlobLit h},{sqlBlobLit bytes});"]
+    stmts := stmts ++ ["COMMIT;"]
+    if rows.length > 0 then
+      discard <| sqlExec st.dbPath (String.intercalate "\n" stmts)
+    imported := imported + rows.length
+    offset := offset + rows.length
+  return imported
+
+/-- Import a completed conversion through the object store's checked write path.
+    Object q's are recomputed before `putObjectsBatch`; gnode hashes are
+    recomputed before their indexed write. Only the cut/conversion indexes are
+    copied as index rows. -/
+def importConvertedLandStore (st : GraphStore) (partPath : String) : IO Unit := do
+  let objects ← importLandObjectsChecked st partPath
+  let gnodes ← importLandGnodesChecked st partPath
+  let part := sqlStrLit partPath
+  let sql := s!"ATTACH {part} AS src;\n" ++
+    "BEGIN IMMEDIATE;\n" ++
+    "INSERT OR IGNORE INTO land_cut(cut,root,rows_q,recipe_q,node_rows,edge_rows) SELECT cut,root,rows_q,recipe_q,node_rows,edge_rows FROM src.land_cut;\n" ++
+    "INSERT OR IGNORE INTO land_conversion(input_q,recipe_q,range_start,range_count) SELECT input_q,recipe_q,range_start,range_count FROM src.land_conversion;\n" ++
+    "COMMIT;\n" ++
+    "DETACH src;"
+  discard <| sqlExec st.dbPath sql
+  IO.println s!"LAND_IMPORT_SUMMARY objects={objects} gnodes={gnodes}"
+
+def runLandSelftest : IO UInt32 := do
+  let td := s!"/tmp/rhz-land-objects-{← IO.monoNanosNow}"
+  IO.FS.createDirAll td
+  try
+    let st ← openGraphStore (td ++ "/land.sqlite")
+    let insert := ".bail on\n" ++
+      "INSERT INTO fact_node(cut,id_q,provenance,kind,role,label) VALUES\n" ++
+      "('cut-a','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','tool-measured','fact','out','alpha'),\n" ++
+      "('cut-a','bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb','parser-extracted','rule','in','line one\nline two'),\n" ++
+      "('cut-b','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','tool-measured','fact','out','alpha'),\n" ++
+      "('cut-b','cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc','document-extracted','fact','in','unicode-界面'),\n" ++
+      "('cut-b','dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd','model-inferred','fact','in','comma,tab\tend');\n" ++
+      "INSERT INTO fact_edge(cut,relation,from_q,to_q,provenance) VALUES\n" ++
+      "('cut-a','uses','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb','tool-measured'),\n" ++
+      "('cut-a','reads','bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','parser-extracted'),\n" ++
+      "('cut-b','uses','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb','tool-measured'),\n" ++
+      "('cut-b','reads','cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc','dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd','model-inferred');\n"
+    let _ ← sqlExec st.dbPath insert
+    let (_, recipeQ) ← putObject st "recipe" landConversionRecipeBytes
+    let seen ← IO.mkRef ({} : Std.HashSet String)
+    let rowCache ← IO.mkRef ({} : LandRowCache)
+    let gmapCache ← IO.mkRef ({} : Std.HashMap ByteArray ByteArray)
+    let a1 ← convertLandFactCut st st "cut-a" recipeQ seen rowCache gmapCache
+    let b1 ← convertLandFactCut st st "cut-b" recipeQ seen rowCache gmapCache
+    let a2 ← convertLandFactCut st st "cut-a" recipeQ seen rowCache gmapCache
+    if !a2.skipped then throw (IO.userError "converted cut was rebuilt instead of reaching its fixed point")
+    let count ← landObjectCount st
+    if count != 7 then throw (IO.userError s!"land object count {count} != 6")
+    let (an, ae, _) ← validateLandFactCut st st "cut-a"
+    let (bn, be, _) ← validateLandFactCut st st "cut-b"
+    if an != 2 || ae != 2 || bn != 3 || be != 2 then
+      throw (IO.userError "land differential row counts wrong")
+    -- Conversion order does not enter either root.
+    let sf ← openGraphStore (td ++ "/fresh.sqlite")
+    let _ ← sqlExec sf.dbPath insert
+    let (_, rfq) ← putObject sf "recipe" landConversionRecipeBytes
+    let seenF ← IO.mkRef ({} : Std.HashSet String)
+    let rowCacheF ← IO.mkRef ({} : LandRowCache)
+    let gmapCacheF ← IO.mkRef ({} : Std.HashMap ByteArray ByteArray)
+    let bf ← convertLandFactCut sf sf "cut-b" rfq seenF rowCacheF gmapCacheF
+    let af ← convertLandFactCut sf sf "cut-a" rfq seenF rowCacheF gmapCacheF
+    if af.root != a1.root || bf.root != b1.root then
+      throw (IO.userError "land cut root depends on conversion order")
+    -- Planted mutation: replacing one object payload must be refused by q verification.
+    let victim := landNodeQ ⟨"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "tool-measured", "fact", "out", "alpha"⟩
+    let _ ← sqlExec st.dbPath s!"UPDATE object SET bytes={sqlBlobLit "tampered".toUTF8} WHERE q={sqlBlobLit victim};"
+    let mut refused := false
+    try
+      let _ ← validateLandFactCut st st "cut-a"
+    catch e =>
+      if isStoreErrCode e .missingPayload || isStoreErrCode e .badQ then refused := true else throw e
+    if !refused then throw (IO.userError "planted land object mutation was not refused")
+    IO.println s!"land_objects_selftest:PASS cuts=2 objects=7 fixed_point=1 order_equal=1 planted_refused=1 nodes_cut_b={b1.nodes} reused_b={b1.gmap.subtreesReused}"
+    return (0 : UInt32)
+  finally
+    let _ ← IO.Process.output { cmd := "/bin/rm", args := #["-rf", td] }
+
+def evalToyCut (st : GraphStore) (files : List (String × ByteArray)) (ruleBytes : ByteArray) (ctxJson : String)
+    : IO (ByteArray × List (String × String) × Nat × Nat) := do
+  let (_, chkQ) ← putObject st "checker" ruleBytes
+  let (_, polQ) ← putObject st "context" "{\"policy\":\"relinc-toy\"}".toUTF8
+  let (_, semQ) ← putObject st "checker" ("{\"rule_q\":\"" ++ bytesToHex chkQ ++ "\"}").toUTF8
+  let (_, ctxQ) ← putObject st "context" ctxJson.toUTF8
+  let sortedFiles := files.toArray.qsort (fun a b => a.1 < b.1) |>.toList
+  let mut selParts : List String := []
+  let mut verdicts : List (String × String) := []
+  let mut computed := 0
+  let mut reused := 0
+  for (path, data) in sortedFiles do
+    let (_, bq) ← putObject st "blob" data
+    selParts := selParts ++ [s!"[\"{path}\",\"{bytesToHex bq}\"]"]
+    match ← lookupVerdict st [chkQ, bq] chkQ ctxQ with
+    | some (_, outB, _) =>
+      let stStr := if String.fromUTF8? outB == some "{\"status\":\"refuse\"}" then "refuse" else "ok"
+      verdicts := verdicts ++ [(path, stStr)]
+      reused := reused + 1
+    | none =>
+      let s := (String.fromUTF8? data).getD ""
+      let status := if (s.splitOn "PRIVATE_PATH").length > 1 then "refuse" else "ok"
+      let (_, reqQ) ← putObject st "request" ("{\"blob_q\":\"" ++ bytesToHex bq ++ "\",\"path\":\"" ++ path ++ "\"}").toUTF8
+      let headB := ("{\"path\":\"" ++ path ++ "\",\"status\":\"" ++ status ++ "\"}").toUTF8
+      let outB := ("{\"status\":\"" ++ status ++ "\"}").toUTF8
+      let _ ← putCheckVerdict st [chkQ, bq] chkQ reqQ ctxQ headB outB
+      verdicts := verdicts ++ [(path, status)]
+      computed := computed + 1
+  let selBytes := ("[" ++ String.intercalate "," selParts ++ "]").toUTF8
+  let (_, selQ) ← putObject st "selection" selBytes
+  let vJson := "[" ++ String.intercalate "," (verdicts.map fun (p, v) => "[\"" ++ p ++ "\",\"" ++ v ++ "\"]") ++ "]"
+  let stateBytes := ("{\"selection\":" ++ toString selBytes.size ++ ",\"verdicts\":" ++ vJson ++ "}").toUTF8
+  let byHeadQ := qOf "view" stateBytes
+  let vkey ← putView st selQ polQ semQ ctxQ byHeadQ stateBytes
+  let _ ← recordEvent st "selftest" 1 vkey
+  return (vkey, verdicts, computed, reused)
+
+-- cc 2026-12-08: without this the 200 KiB vector below is a closed term the
+-- compiler hoists into module initialization, so every process that links
+-- GraphStore hashed it at startup (about 7 s of pure-Lean SHA-256 per jig verb).
+set_option compiler.extract_closed false in
+def runSelftest : IO UInt32 := do
+  -- 1. FIPS 180-4 SHA-256 vectors
+  if sha256StrHex "" != "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" then
+    throw (IO.userError "sha256 empty vector failed")
+  if sha256StrHex "abc" != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" then
+    throw (IO.userError "sha256 abc vector failed")
+  if sha256StrHex "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq" != "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1" then
+    throw (IO.userError "sha256 2-block vector failed")
+  -- Multi-block 200 KiB stack safety test
+  let bigBA := ByteArray.mk (Array.mkArray 204800 0x61)
+  if (sha256Hex bigBA).length != 64 then throw (IO.userError "big sha256 failed")
+
+  let td := s!"/tmp/rhz-gs-rsd-{← IO.monoNanosNow}"
+  IO.FS.createDirAll td
+  try
+    IO.println "== graph-store/1 acceptance selftest (GRAPH-STORE-0 section 11, Lean .rsd) =="
+    let sInc ← openGraphStore (td ++ "/inc.sqlite")
+    let r1 := "checker-v1".toUTF8
+    let r2 := "checker-v2".toUTF8
+    let ctx := "{\"rules\":\"v1\"}"
+    let cuts : List (String × List (String × ByteArray) × ByteArray) := [
+      ("init", [("a.md", "hello".toUTF8), ("b.md", "world".toUTF8)], r1),
+      ("add_blob", [("a.md", "hello".toUTF8), ("b.md", "world".toUTF8), ("c.md", "PRIVATE_PATH".toUTF8)], r1),
+      ("change_blob", [("a.md", "hello!".toUTF8), ("b.md", "world".toUTF8), ("c.md", "PRIVATE_PATH".toUTF8)], r1),
+      ("remove_blob", [("a.md", "hello!".toUTF8), ("c.md", "PRIVATE_PATH".toUTF8)], r1),
+      ("rule_q_change", [("a.md", "hello!".toUTF8), ("c.md", "PRIVATE_PATH".toUTF8)], r2)
+    ]
+    let mut idx : Nat := 0
+    for (lbl, fs, rule) in cuts do
+      let (vkInc, vInc, comp, reus) ← evalToyCut sInc fs rule ctx
+      let sFresh ← openGraphStore s!"{td}/fresh_{idx}.sqlite"
+      let (vkFresh, vFresh, fComp, _) ← evalToyCut sFresh fs rule ctx
+      if vkInc != vkFresh then throw (IO.userError s!"view_key mismatch at {lbl}")
+      if vInc != vFresh then throw (IO.userError s!"verdicts mismatch at {lbl}")
+      if (← getView? sInc vkInc) != (← getView? sFresh vkFresh) then
+        throw (IO.userError s!"view bytes mismatch at {lbl}")
+      IO.println s!"update {lbl}: view_key={(bytesToHex vkInc).take 16} equal_fresh=1 touched={comp} reused={reus} fresh_computed={fComp}"
+      idx := idx + 1
+
+    -- Order invariance
+    let sA ← openGraphStore (td ++ "/order_a.sqlite")
+    let sB ← openGraphStore (td ++ "/order_b.sqlite")
+    let items := [("x.md", "alpha".toUTF8), ("y.md", "beta".toUTF8), ("z.md", "gamma".toUTF8)]
+    for (st, seq) in [(sA, items), (sB, items.reverse)] do
+      let (_, chkQ) ← putObject st "checker" r1
+      let (_, ctxQ) ← putObject st "context" ctx.toUTF8
+      for (p, data) in seq do
+        let (_, bq) ← putObject st "blob" data
+        let (_, rq) ← putObject st "request" ("{\"p\":\"" ++ p ++ "\"}").toUTF8
+        let _ ← putCheckVerdict st [chkQ, bq] chkQ rq ctxQ p.toUTF8 "ok".toUTF8
+    let rootA ← storeContentRoot sA
+    let rootB ← storeContentRoot sB
+    if rootA != rootB then throw (IO.userError "order invariance failed")
+    IO.println s!"order_invariance: root={(bytesToHex rootA).take 16} equal=1"
+
+    -- Four planted §11 controls
+    let sCtrl ← openGraphStore (td ++ "/ctrl.sqlite")
+    let (oidP0, pq0) ← putObject sCtrl "source" "premise-0".toUTF8
+    let (oidP1, pq1) ← putObject sCtrl "source" "premise-1".toUTF8
+    let (oidHd, hq)  ← putObject sCtrl "statement" "{\"ok\":true}".toUTF8
+    let (oidWt, _)   ← putObject sCtrl "witness" "wit-0".toUTF8
+    let (oidChk, chkQ) ← putObject sCtrl "checker" "chk-0".toUTF8
+    let (oidReq, _)  ← putObject sCtrl "request" "{\"r\":1}".toUTF8
+    let (oidCtxA, _) ← putObject sCtrl "context" "{\"ctx\":\"A\"}".toUTF8
+    let (_, ctxBQ)   ← putObject sCtrl "context" "{\"ctx\":\"B\"}".toUTF8
+    let (oidOut, _)  ← putObject sCtrl "outcome" "{\"status\":\"pass\"}".toUTF8
+    let (eid, _) ← putEdge sCtrl oidHd [oidP0, oidP1] oidWt
+    let (_, vq)  ← putVerdict sCtrl eid oidChk oidReq oidCtxA oidOut
+
+    let mustFail (code : StoreErrorCode) (act : IO Unit) : IO Unit := do
+      let mut caught := false
+      try
+        act
+      catch e =>
+        if isStoreErrCode e code then caught := true
+        else throw e
+      if !caught then throw (IO.userError s!"planted control {code.tag} was not refused")
+      IO.println s!"planted_refused: {code.tag}"
+
+    mustFail .premiseOrderChanged (do let _ ← verifyEdge sCtrl eid (some [pq1, pq0]))
+    if (← lookupVerdict sCtrl [pq0, pq1] chkQ ctxBQ).isSome then
+      throw (IO.userError "lookupVerdict returned wrong context")
+    mustFail .contextMismatch (verifyVerdictContext sCtrl vq ctxBQ)
+    let forgedQ := qOf "edge" (hq ++ pq0 ++ pq1 ++ u32be eid)
+    let _ ← sqlExec sCtrl.dbPath s!"UPDATE edge SET q = {sqlBlobLit forgedQ} WHERE eid = {eid};"
+    mustFail .recordNumberInEdgeQ (do let _ ← verifyEdge sCtrl eid)
+    let _ ← sqlExec sCtrl.dbPath s!"UPDATE object SET bytes = {sqlBlobLit "premise-X".toUTF8} WHERE oid = {oidP0};"
+    mustFail .badQ (do let _ ← getObjectByOid sCtrl oidP0)
+
+    -- gmap/1 640-entry incremental vs fresh + planted leaf_cap_65
+    let sg ← openGraphStore (td ++ "/gmap.sqlite")
+    let mut kv0 : List (ByteArray × ByteArray) := []
+    for i in [:640] do
+      let k := sha256BA s!"path/{i}".toUTF8
+      let v := qOf "statement" s!"entry/{i}".toUTF8
+      kv0 := (k, v) :: kv0
+    let (rh0, st0) ← buildGmap sg kv0
+    gmapAudit sg rh0
+    -- Mutate 3 entries and add 1 -> verify incremental == fresh and subtrees reused
+    let kv1 := (sha256BA "path/extra".toUTF8, qOf "statement" "entry/extra".toUTF8) ::
+      (kv0.map fun (k, v) =>
+        if k == sha256BA "path/10".toUTF8 then (k, qOf "statement" "changed/10".toUTF8)
+        else (k, v))
+    let (rh1Inc, st1Inc) ← buildGmap sg kv1
+    let sgFresh ← openGraphStore (td ++ "/gmap-fresh.sqlite")
+    let (rh1Fresh, _) ← buildGmap sgFresh kv1
+    if rh1Inc != rh1Fresh then throw (IO.userError "gmap incremental != fresh")
+    let diffRes ← gmapDiff sg (some rh0) rh1Inc
+    if diffRes.added.length != 1 || diffRes.changed.length != 1 || diffRes.subtreesSkipped == 0 then
+      throw (IO.userError "gmapDiff failed")
+    -- Planted 65-entry leaf refusal
+    let badEntries := (List.range 65).toArray.map fun i =>
+      (sha256BA s!"k/{i}".toUTF8, qOf "statement" s!"v/{i}".toUTF8)
+    let badRaw := encodeGmapLeaf badEntries
+    let badH := sha256BA badRaw
+    let _ ← sqlExec sg.dbPath s!"INSERT OR REPLACE INTO gnode(h, bytes) VALUES ({sqlBlobLit badH}, {sqlBlobLit badRaw});"
+    mustFail .leafCapExceeded (gmapAudit sg badH)
+    IO.println s!"gmap/1: entries=640 init_nodes={st0.nodesWritten} delta_nodes={st1Inc.nodesWritten} reused={st1Inc.subtreesReused} diff_skipped={diffRes.subtreesSkipped} equal_fresh=1 planted_refused=leaf_cap_exceeded"
+
+    -- Read/write session protocol fixtures: the empty answer still ends at the
+    -- sentinel row, and payloads carrying the sentinel word round-trip because
+    -- the wire encoding (hex) can never produce the underscored sentinel line.
+    let sProto ← openGraphStore (td ++ "/proto.sqlite")
+    let emptyRows ← readSessionLines sProto
+      "SELECT hex(bytes) FROM gnode WHERE h = x'0000000000000000000000000000000000000000000000000000000000000000';"
+      "proto-empty"
+    if emptyRows != [] then throw (IO.userError "empty-result session answer was not empty")
+    let sentinelBytes := sqlSessionSentinel.toUTF8
+    let sk ← putGnodes sProto [sentinelBytes]
+    let some skh := sk.head? | throw (IO.userError "putGnodes returned no key")
+    let roundtrip ← getGnode sProto skh
+    if roundtrip != sentinelBytes then throw (IO.userError "sentinel-in-payload round-trip failed")
+    let mixRows ← readSessionLines sProto
+      ("SELECT " ++ sqlStrLit sqlSessionSentinel ++ " || hex(h) FROM gnode WHERE h = " ++
+        sqlBlobLit (sha256BA sentinelBytes) ++ ";")
+      "proto-payload"
+    if mixRows.length != 1 then throw (IO.userError "sentinel-in-payload row missing")
+    if mixRows.headD "" == sqlSessionSentinel then
+      throw (IO.userError "sentinel-in-payload row collapsed onto the sentinel")
+    -- Concurrent session use: parallel writers and readers share the same two
+    -- byte streams per store; the per-session locks keep every round-trip
+    -- whole, so no reader cross-reads another query's answer and every write
+    -- lands exactly once.
+    let sConc ← openGraphStore (td ++ "/conc.sqlite")
+    let seedPayloads := (List.range 16).toArray.map fun i => s!"conc-seed-{i}".toUTF8
+    let seedKeys ← putGnodes sConc seedPayloads.toList
+    let keyArr := seedKeys.toArray
+    let readerTasks ← (List.range 4).mapM fun _ => IO.asTask (prio := Task.Priority.dedicated) do
+      for i in [:16] do
+        let raw ← getGnode sConc keyArr[i]!
+        unless raw == seedPayloads[i]! do
+          throw (IO.userError s!"concurrent read mismatch at {i}")
+    let writerTasks ← (List.range 4).mapM fun t => IO.asTask (prio := Task.Priority.dedicated) do
+      for i in [:8] do
+        let _ ← putGnodes sConc [s!"conc-write-{t}-{i}".toUTF8]
+      return ()
+    for t in readerTasks ++ writerTasks do
+      match t.get with
+      | .error e => throw e
+      | .ok _ => pure ()
+    for t in [:4] do
+      for i in [:8] do
+        let raw ← getGnode sConc (bytesToHex (sha256BA s!"conc-write-{t}-{i}".toUTF8))
+        unless raw == s!"conc-write-{t}-{i}".toUTF8 do
+          throw (IO.userError "concurrent write lost")
+    IO.println s!"session_proto: empty_result=1 sentinel_payload_roundtrip=1 sentinel_in_row=1 concurrent_readers=4 concurrent_writers=4"
+    IO.println "graph_store_rsd_selftest:PASS"
+    return (0 : UInt32)
+  finally
+    let _ ← IO.Process.output { cmd := "/bin/rm", args := #["-rf", td] }
+
+end Rhizome.Store

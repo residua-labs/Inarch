@@ -1,0 +1,2 @@
+library_id	files	theory_q	constants	rules	ho_rules	records_total	records_admitted	records_refused	e1_admitted	e1_sample	composed	e1_mutants_refused	refusals	records_table_q
+cttdedukti	1	c5b95aa18515547edc10ceb51e4a5df768d6aa5a2ade21d3832ede5f96c697c2	60	28	0	56	56	0	8	8	1	4/4	none	4eaac642f6461cc28106280b9376dece6ab6252d6569f88e87fc2a66eef1930f

@@ -1,0 +1,51 @@
+#!/bin/sh
+# provenance: ours (searched: DEDUKTI-CLOSE-0, LEVEL1-EXPORTERS.md, Lambdapi 2.3.0 src/export/dk.ml)
+set -eu
+export LC_ALL=C
+
+if [ "$#" -lt 7 ]; then
+  printf 'usage: sh level1-lambdapi.recipe LIBRARY_ID PACKAGE_ROOT LAMBDAPI DK LEVEL1 NEW_OUTPUT_DIR MODULE.lp...\n' >&2
+  exit 2
+fi
+recipe_dir=$(dirname "$(realpath "$0")")
+lib_id=$1
+package=$(realpath "$2")
+lambdapi=$(realpath "$3")
+dk=$(realpath "$4")
+level1=$(realpath "$5")
+mkdir "$6"
+out=$(realpath "$6")
+shift 6
+mkdir "$out/dk" "$out/lp-logs"
+(
+  cd "$package"
+  sha256sum -- "$@" >"$out/lp-sources.sha256"
+  if ! "$lambdapi" check --no-colors --lib-root "$package" "$@" >"$out/lp-logs/check.log" 2>&1; then
+    cat "$out/lp-logs/check.log" >&2
+    exit 1
+  fi
+  module_root=
+  if [ -f lambdapi.pkg ]; then
+    module_root=$(awk '/^[[:blank:]]*root_path[[:blank:]]*=/ { gsub(/[[:blank:]]/, "", $0); sub(/^[^=]*=/, "", $0); print; exit }' lambdapi.pkg)
+  fi
+  for source do
+    module=$(printf '%s\n' "${module_root:+$module_root.}${source%.lp}" | tr '/.' '__')
+    if [ -e "$out/dk/$module.dk" ]; then
+      printf 'dedukti_export_module_collision:%s\n' "$module" >&2
+      exit 1
+    fi
+    if ! "$lambdapi" export -c -v 0 -w --no-colors -o dk --lib-root "$package" "$source" \
+      >"$out/dk/$module.dk" 2>"$out/lp-logs/$module.log"; then
+      cat "$out/lp-logs/$module.log" >&2
+      exit 1
+    fi
+  done
+  sha256sum -c "$out/lp-sources.sha256" >"$out/lp-logs/input-verification.log"
+)
+printf '%s  %s\n' \
+  "$(sha256sum <"$lambdapi" | awk '{print $1}')" lambdapi \
+  "$(sha256sum <"$0" | awk '{print $1}')" level1-lambdapi.recipe >"$out/exporter.sha256"
+sh "$recipe_dir/level1-attach.recipe" "$lib_id" "$out/dk" "$dk" "$level1" "$out/attachment"
+printf 'LAMBDAPI_EXPORT id=%s sources_q=%s exporter_q=%s checker=ok\n' "$lib_id" \
+  "$(sha256sum <"$out/lp-sources.sha256" | awk '{print $1}')" \
+  "$(sha256sum <"$out/exporter.sha256" | awk '{print $1}')"

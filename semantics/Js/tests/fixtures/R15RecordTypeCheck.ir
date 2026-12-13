@@ -1,0 +1,36 @@
+// provenance: esmeta@e7f40a8742725884f3bdb31ad17bd70efedfa71f via producer
+@main def main() = {
+  let normalFields = (record [BreakCompletion] {"Type": ~normal~, "Value": "ready", "Target": ~empty~})
+  let breakFields = (record [BreakCompletion] {"Type": ~break~, "Value": "ready", "Target": ~empty~})
+  let missingValue = (record [CompletionRecord] {"Type": ~normal~, "Target": ~empty~})
+  let wrongValue = (record [BreakCompletion] {"Type": ~normal~, "Value": 1, "Target": ~empty~})
+  let uninitialized = (record [BreakCompletion] {"Type": ~normal~, "Value": undefined, "Target": ~empty~})
+  let exactName = (record [NormalCompletion] {"Type": ~break~, "Value": "ready", "Target": ~empty~})
+  let unrelated = (record [EnvironmentRecord] {"Type": ~normal~, "Value": "ready", "Target": ~empty~})
+  let sameUnknown = (record [OutsideModel] {"Value": "ready"})
+  let promise = (record [PendingPromise] {"PromiseState": ~fulfilled~, "PromiseResult": null})
+  let callback = clo<"main">
+  let withCode = (record [OrdinaryObject] {"__CODE__": callback, "InitialName": undefined, "Async": undefined, "Call": undefined, "Realm": undefined})
+  let wrongCode = (record [OrdinaryObject] {"__CODE__": "main", "InitialName": undefined, "Async": undefined, "Call": undefined, "Realm": undefined})
+
+  if (? normalFields : Record[NormalCompletion]) { print "sibling:true" } else { print "sibling:false" }
+  if (? breakFields : Record[NormalCompletion]) { print "sibling-wrong-tag:true" } else { print "sibling-wrong-tag:false" }
+  if (? missingValue : Record[NormalCompletion]) { print "missing-diff:true" } else { print "missing-diff:false" }
+  if (? normalFields : Record[NormalCompletion { Value: String }]) { print "refined-sibling:true" } else { print "refined-sibling:false" }
+  if (? wrongValue : Record[NormalCompletion { Value: String }]) { print "wrong-refinement:true" } else { print "wrong-refinement:false" }
+  if (? missingValue : Record[NormalCompletion { Value?: String }]) { print "optional-refinement:true" } else { print "optional-refinement:false" }
+  if (? uninitialized : Record[NormalCompletion { Value: String }]) { print "uninitialized:true" } else { print "uninitialized:false" }
+  if (? normalFields : Record[CompletionRecord { Value: Boolean }]) { print "strict-subtype:true" } else { print "strict-subtype:false" }
+  if (? exactName : Record[NormalCompletion { Value: String }]) { print "exact-name:true" } else { print "exact-name:false" }
+  if (? exactName : Record[NormalCompletion { Value: Boolean }]) { print "exact-wrong-refinement:true" } else { print "exact-wrong-refinement:false" }
+  if (? unrelated : Record[NormalCompletion]) { print "unrelated:true" } else { print "unrelated:false" }
+  if (? sameUnknown : Record[OutsideModel { Value: String }]) { print "exact-unknown:true" } else { print "exact-unknown:false" }
+  if (? sameUnknown : Record[OtherOutsideModel]) { print "distinct-unknown:true" } else { print "distinct-unknown:false" }
+  if (? promise : Record[SettledPromise]) { print "nested-lca:true" } else { print "nested-lca:false" }
+  if (? promise : Record[NormalCompletion | SettledPromise]) { print "union:true" } else { print "union:false" }
+  if (? callback : Clo[(String) => Boolean]) { print "arrow:true" } else { print "arrow:false" }
+  if (? callback : Clo["other"]) { print "closure-name:true" } else { print "closure-name:false" }
+  if (? withCode : Record[BuiltinFunctionObject]) { print "model-arrow:true" } else { print "model-arrow:false" }
+  if (? wrongCode : Record[BuiltinFunctionObject]) { print "model-arrow-wrong-code:true" } else { print "model-arrow-wrong-code:false" }
+  return undefined
+}

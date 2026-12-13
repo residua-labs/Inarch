@@ -1,0 +1,264 @@
+#!/bin/sh
+# provenance: ours (searched: DEDUKTI-CLOSE-0, Level1.lean, Dedukti 2.7 menhir_parser.mly, Lambdapi 2.3.0 src/export/dk.ml)
+set -eu
+export LC_ALL=C
+
+if [ "$#" -ne 3 ]; then
+  printf 'usage: sh level1-grammar.recipe LEVEL1 DK LAMBDAPI\n' >&2
+  exit 2
+fi
+level1=$(realpath "$1")
+dk=$(realpath "$2")
+lp=$(realpath "$3")
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT HUP INT TERM
+
+mkdir "$scratch/dk" "$scratch/control" "$scratch/lp" "$scratch/lp-root" "$scratch/export"
+cat >"$scratch/dk/support.dk" <<'DK'
+A : Type.
+a : A.
+b : A.
+{|space and . dot|} : A.
+DK
+cat >"$scratch/dk/grammar.dk" <<'DK'
+#NAME grammar.
+#REQUIRE support.def compact : support.A := support.a.def after_compact : support.A := support.b.
+(; comment (; nested comment ;) ;)
+private hidden : support.A.
+fibre (x : support.A) : Type.
+private private_fibre (x : support.A) : Type.
+generic!?' : support.A.
+def open_def : support.A -> support.A.
+private def private_open_def : support.A -> support.A.
+injective tag : support.A -> support.A.
+private injective private_tag : support.A -> support.A.
+def typed : support.A := support.a.
+def qualified_escapes : {|support|}.A := {|support|}.{|space and . dot|}.
+def inferred := support.b.
+def typed_params (x : support.A) : support.A := x.
+def inferred_params (x : support.A) := x.
+def escaped_param ({|name with spaces|} (; binder comment ;) : support.A) := {|name with spaces|}.
+private def private_typed : support.A := hidden.
+private def private_inferred := support.a.
+private def private_typed_params (x : support.A) : support.A := x.
+private def private_inferred_params (x : support.A) := x.
+thm opaque_proof : support.A := typed.
+thm opaque_params (x : support.A) : support.A := x.
+def choice : support.A -> support.A.
+{on_a} [] choice support.a --> support.b
+{support.on_b} [] grammar.choice support.b --> support.a
+[] choice (tag support.a) --> support.a.
+def keep : support.A -> support.A.
+[x : support.A] keep x --> x.
+def keep_two : support.A -> support.A -> support.A.
+[x : support.A, y] keep_two x y --> y.
+def erase : support.A -> support.A.
+[] erase _ --> support.a.
+def higher : (support.A -> support.A) -> support.A.
+[] higher (x => x) --> support.a.
+def higher_anon : (support.A -> support.A) -> support.A.
+[] higher_anon (_ => support.a) --> support.b.
+def product : ((x : support.A) -> fibre x) -> support.A := _ => support.a.
+def unparenthesized_product : (x : support.A -> fibre x) -> support.A := _ => support.a.
+def anon_product : (_ : support.A -> support.A) := _ : support.A => support.a.
+def explicit_lambda : (x : support.A -> support.A) := x : support.A => x.
+def local_binding : support.A := (x : support.A := support.a) => x.
+def {|Type|} : support.A := support.{|space and . dot|}.
+def used_rules : support.A := keep_two (choice support.a) (higher (x => x)).
+P : support.A -> Type.
+at_b : P support.b.
+thm use_conversion : P (choice support.a) := at_b.
+#ASSERT choice support.a == support.b.
+#ASSERT grammar.choice support.b == support.a.
+#ASSERT erase support.b == support.a.
+#ASSERT higher_anon (x : support.A => support.a) == support.b.
+#ASSERTNOT opaque_proof == support.a.
+DK
+(cd "$scratch/dk" && "$dk" check -q -e support.dk grammar.dk)
+
+check_records() {
+  library=$1
+  input=$2
+  "$level1" --lib-id "$library" --input-dir "$input" --sample 48 \
+    --out-records "$scratch/$library.records.tsv" --out-summary "$scratch/$library.summary.tsv" \
+    --out-witnesses "$scratch/$library.witnesses.tsv"
+  awk -F '\t' '
+    $3 == "def" { defs++ }
+    $3 == "thm" { thms++ }
+    END { exit !(defs > 0 && thms > 0) }
+  ' "$scratch/$library.witnesses.tsv"
+  awk -F '\t' '
+    FNR == 2 { found++ }
+    FNR == 2 && !($7 > 0 && $7 == $8 && $9 == 0 && $10 > 0 && $10 == $11 &&
+      $12 == 1 && $13 == "4/4" && $14 == "none") { exit 1 }
+    END { exit found != 1 }
+  ' "$scratch/$library.summary.tsv"
+}
+check_records dk-grammar "$scratch/dk"
+
+assert_reader_refusal() {
+  reason=$1
+  rm -f "$scratch/control.tsv"
+  if "$level1" --lib-id grammar_control --input-dir "$scratch/control" \
+    --out-records "$scratch/control.tsv" >"$scratch/reader.log" 2>&1; then
+    printf 'grammar_control_admitted:%s\n' "$reason" >&2
+    exit 1
+  fi
+  grep -Fx "reader:bad.dk:$reason" "$scratch/reader.log"
+  test ! -e "$scratch/control.tsv"
+}
+
+accepted_syntax_refusal() {
+  reason=$1
+  printf '%s\n' "$2" >"$scratch/control/bad.dk"
+  (cd "$scratch/control" && "$dk" check -q bad.dk)
+  assert_reader_refusal "$reason"
+}
+accepted_syntax_refusal unsupported_algebraic_conversion:defac 'A : Type. defac f [A].'
+accepted_syntax_refusal unsupported_algebraic_conversion:defac 'A : Type. private defac f [A].'
+accepted_syntax_refusal unsupported_algebraic_conversion:defacu 'A : Type. a : A. defacu f [A,a].'
+accepted_syntax_refusal unsupported_algebraic_conversion:defacu 'A : Type. a : A. private defacu f [A,a].'
+accepted_syntax_refusal unsupported_conditional_pattern \
+  'A : Type. a : A. def f : A -> A -> A. [] f {a} a --> a.'
+accepted_syntax_refusal unsupported_escaped_identifier_delimiter \
+  '{|escaped \|} delimiter|} : Type.'
+accepted_syntax_refusal module_name_mismatch:other:bad '#NAME other. A : Type.'
+
+checker_refusal() {
+  name=$1
+  printf '%s\n' "$2" >"$scratch/control/bad.dk"
+  if (cd "$scratch/control" && "$dk" check -q bad.dk) >"$scratch/dk.log" 2>&1; then
+    printf 'dk_grammar_control_admitted:%s\n' "$name" >&2
+    exit 1
+  fi
+  grep -F 'ERROR CODE:' "$scratch/dk.log"
+  printf 'DK_GRAMMAR_REFUSAL %s\n' "$name"
+}
+checker_refusal static 'A : Type. a := A.'
+checker_refusal static-params 'A : Type. f (x : A) A.'
+checker_refusal def-signature 'def f.'
+checker_refusal injective 'A : Type. a : A. injective f : A := a.'
+checker_refusal opaque 'A : Type. a : A. thm t := a.'
+checker_refusal typed-body 'A : Type. def d : A := Type.'
+checker_refusal untyped-body 'A : Type. def d := _ => Type.'
+checker_refusal telescope 'A : Type. def d (x : A) : A := Type.'
+checker_refusal rule-group 'A : Type. def f : A -> A. [x] f x --> x [x] f x --> .'
+checker_refusal rule-context 'A : Type. def f : A -> A. [x:] f x --> x.'
+checker_refusal rule-name 'A : Type. def f : A -> A. {bad name} [x] f x --> x.'
+checker_refusal rule-head 'A : Type. [x : A] x --> x.'
+checker_refusal rule-pattern 'A : Type. def f : (A -> A) -> A. [] f (x : A => x) --> Type.'
+checker_refusal wildcard 'A : Type. def f : A -> A. [] f _ --> _.'
+checker_refusal ac 'A : Type. defac f [A,A].'
+checker_refusal acu 'A : Type. defacu f [A].'
+checker_refusal condition 'A : Type. def f : A -> A. [] f {a --> Type.'
+checker_refusal sort 'A : Kind.'
+checker_refusal reference 'A : Type. def a : A := absent.a.'
+checker_refusal application 'A : Type. a : A. def d : A := a a.'
+checker_refusal group 'A : Type. def d : (A := Type.'
+checker_refusal product 'A : Type. a : A. bad : (x : a) -> A.'
+checker_refusal lambda 'A : Type. a : A. def f : A -> A := x : a => x.'
+checker_refusal let 'A : Type. def f : A := (x : A := Type) => x.'
+checker_refusal identifier 'A : Type. @bad : A.'
+checker_refusal escape '{|unclosed : Type.'
+checker_refusal comment 'A : Type. (; unclosed'
+checker_refusal name '#NAME .'
+checker_refusal require '#REQUIRE absent.'
+checker_refusal eval '#EVAL [WHNF,SNF] Type.'
+checker_refusal infer '#INFER [no_strategy] Type.'
+checker_refusal check '#CHECK Type :. '
+checker_refusal checknot '#CHECKNOT Type == .'
+checker_refusal assert 'A : Type. a : A. #ASSERT a : Type.'
+checker_refusal assertnot 'A : Type. a : A. #ASSERTNOT a == a.'
+checker_refusal print '#PRINT missing_quotes.'
+checker_refusal gdt '#GDT absent.'
+checker_refusal directive 'A : Type. #INVENTED A.'
+
+cat >"$scratch/lp/lambdapi.pkg" <<'LP'
+package_name=fixture
+root_path=fixture
+LP
+cat >"$scratch/lp/base.lp" <<'LP'
+constant symbol A : TYPE;
+constant symbol a : A;
+constant symbol F : A → TYPE;
+constant symbol at_a : F a;
+LP
+cat >"$scratch/lp/grammar.lp" <<'LP'
+require open fixture.base;
+protected constant symbol hidden : A;
+symbol open_def : A → A;
+injective symbol tag : A → A;
+symbol id (x : A) : A ≔ x;
+opaque symbol proven : A ≔ id a;
+symbol dependent : Π x : A, F x → A ≔ λ x _, x;
+symbol with_let : A ≔ let x : A ≔ a in id x;
+symbol {|Type|} : A ≔ a;
+symbol higher : (A → A) → A;
+rule higher (λ x, $f.[x]) ↪ $f.[a];
+symbol used_rule : A ≔ higher (λ x, x);
+LP
+
+export_lp() {
+  (cd "$scratch/lp" && "$lp" export -c -v 0 -w --no-colors -o dk \
+    --lib-root "$scratch/lp-root" "$1.lp") >"$scratch/export/fixture_$1.dk"
+}
+(cd "$scratch/lp" && "$lp" check --no-colors --lib-root "$scratch/lp-root" base.lp grammar.lp)
+export_lp base
+export_lp grammar
+grep -Fx '#REQUIRE fixture_base.' "$scratch/export/fixture_grammar.dk"
+grep -E '^private hidden : ' "$scratch/export/fixture_grammar.dk"
+grep -E '^injective tag : ' "$scratch/export/fixture_grammar.dk"
+grep -E '^thm proven : ' "$scratch/export/fixture_grammar.dk"
+grep -E '^def \{\|Type\|\} : ' "$scratch/export/fixture_grammar.dk"
+grep -E '^\[.*\] higher .* => .* --> ' "$scratch/export/fixture_grammar.dk"
+(cd "$scratch/export" && "$dk" check -q -e fixture_base.dk fixture_grammar.dk)
+check_records lp-grammar "$scratch/export"
+
+cat >"$scratch/lp/ac.lp" <<'LP'
+constant symbol A : TYPE;
+associative commutative symbol combine : A → A → A;
+LP
+export_lp ac
+cp "$scratch/export/fixture_ac.dk" "$scratch/control/bad.dk"
+grep -E '^defac combine ' "$scratch/control/bad.dk"
+(cd "$scratch/control" && "$dk" check -q bad.dk)
+assert_reader_refusal unsupported_algebraic_conversion:defac
+
+cat >"$scratch/lp/refuse.lp" <<'LP'
+constant symbol A : TYPE;
+associative symbol combine : A → A → A;
+LP
+if (cd "$scratch/lp" && "$lp" check --no-colors --lib-root "$scratch/lp-root" refuse.lp) \
+  >"$scratch/lp.log" 2>&1; then
+  printf 'lambdapi_source_control_admitted:associative\n' >&2
+  exit 1
+fi
+grep -F 'Associativity alone is not allowed' "$scratch/lp.log"
+printf 'LAMBDAPI_SOURCE_REFUSAL associative\n'
+
+cat >"$scratch/lp/refuse.lp" <<'LP'
+constant symbol A : TYPE;
+commutative symbol combine : A → A → A;
+LP
+(cd "$scratch/lp" && "$lp" check --no-colors --lib-root "$scratch/lp-root" refuse.lp)
+if export_lp refuse 2>"$scratch/lp.log"; then
+  printf 'lambdapi_export_control_admitted:commutative\n' >&2
+  exit 1
+fi
+grep -i 'assertion failed' "$scratch/lp.log"
+printf 'LAMBDAPI_EXPORT_REFUSAL commutative\n'
+
+cat >"$scratch/lp/bad-path.lp" <<'LP'
+constant symbol A : TYPE;
+LP
+cat >"$scratch/lp/escaped_import.lp" <<'LP'
+require fixture.bad-path;
+constant symbol a : fixture.bad-path.A;
+LP
+(cd "$scratch/lp" && "$lp" check --no-colors --lib-root "$scratch/lp-root" bad-path.lp escaped_import.lp)
+export_lp escaped_import
+grep -Fx '#REQUIRE {|fixture_bad-path|}.' "$scratch/export/fixture_escaped_import.dk"
+checker_refusal escaped-module-import "$(cat "$scratch/export/fixture_escaped_import.dk")"
+assert_reader_refusal 'malformed_directive:#REQUIRE'
+
+printf 'DEDUKTI_GRAMMAR dk_fixture=ok lp_export_fixture=ok premise=GlobalWf\n'

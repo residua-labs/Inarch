@@ -1,0 +1,70 @@
+#!/bin/sh
+set -eu
+export LC_ALL=C
+export PATH=/usr/sbin:/sbin:$PATH
+
+if [ "$#" -ne 1 ]; then
+  printf 'usage: sh reproduce-coq-source-debian.recipe NEW_OUTPUT_DIR\n' >&2
+  exit 2
+fi
+
+repo=$(pwd -P)
+source_recipe=$(realpath "$(dirname "$0")/reproduce-coq-source.recipe")
+case "$source_recipe" in
+  "$repo"/*) source_recipe=${source_recipe#"$repo"/} ;;
+  *) printf 'run from the repository root\n' >&2; exit 2 ;;
+esac
+mirror=${GRAFT_DEBIAN_MIRROR:-http://deb.debian.org/debian}
+mkdir "$1"
+out=$(realpath "$1")
+mkdir "$out/setup"
+rootfs=$(mktemp -d "$out/debian.XXXXXXXX")
+
+cleanup() {
+  rc=$?
+  trap - EXIT
+  for mount_dir in output work proc; do
+    if mountpoint -q "$rootfs/$mount_dir"; then
+      umount "$rootfs/$mount_dir" || exit 1
+    fi
+  done
+  rm -rf --one-file-system -- "$rootfs"
+  exit "$rc"
+}
+trap cleanup EXIT
+
+debootstrap --variant=minbase bookworm "$rootfs" "$mirror" \
+  > "$out/setup/bootstrap.log" 2>&1
+mkdir -p "$rootfs/work" "$rootfs/output" "$rootfs/proc"
+mount --bind "$repo" "$rootfs/work"
+mount --bind "$out" "$rootfs/output"
+mount --bind /proc "$rootfs/proc"
+chroot "$rootfs" /bin/sh -c '
+  set -eu
+  export LC_ALL=C DEBIAN_FRONTEND=noninteractive TMPDIR=/tmp
+  coq_version=8.16.1+dfsg-1+b2
+  dpkg --add-architecture arm64
+  apt-get -qq -o Acquire::Retries=3 update
+  apt-get -qq -y install --no-install-recommends \
+    "coq=$coq_version" "libcoq-stdlib=$coq_version" \
+    "libcoq-core-ocaml-dev=$coq_version" ocaml-dune=2.9.3-1 make build-essential
+  cd /tmp
+  apt-get -qq -o Acquire::Retries=3 download "libcoq-stdlib:arm64=$coq_version"
+  arm_package="libcoq-stdlib_${coq_version}_arm64.deb"
+  printf "27aed7bb62e004a05e627234e23f7ad62126943db7290a06926858c84db7fdb1  %s\n" \
+    "$arm_package" | sha256sum --strict -c -
+  test "$(dpkg-deb -f "$arm_package" Architecture)" = arm64
+  dpkg-deb -x "$arm_package" /tmp/foreign-coq
+  coq_lib=$(coqc -where)
+  cd "/tmp/foreign-coq$coq_lib/theories"
+  find . -type f -name "*.vo" -exec cp --parents -t "$coq_lib/theories" {} +
+  cd "$coq_lib/theories"
+  sha256sum --strict -c --quiet /work/reports/dedukti-web/receipts/whole-coq/vo.sha256
+  cd /tmp
+  printf "Require Coq.Reals.RiemannInt_SF.\n" > PinnedLibrary.v
+  coqc -q -noinit -noglob PinnedLibrary.v
+  printf "COQ_LIBRARY_PIN_OK\n"
+' > "$out/setup/packages.log" 2>&1
+chroot "$rootfs" /bin/sh -c 'export TMPDIR=/tmp; cd /work && sh "$1" /output/replay' \
+  sh "$source_recipe" > "$out/setup/replay.log" 2>&1
+cat "$out/replay/receipt/source.tsv" "$out/replay/receipt/source.sha256"

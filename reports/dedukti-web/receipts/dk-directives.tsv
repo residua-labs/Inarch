@@ -1,0 +1,11 @@
+field	value
+library_q	5bc6b0dfcf34b0aa8c86d7fbdf8d43878ca9c7eef3d16742950e5bbca99e0d65
+tool_q	944d0c90d603b34b935334d9da6f83aa527b6da350675f6c6d80b63dfee9402c
+job	graft-level1-saved-elaboration-20261211-021318-27956
+raw_log_sha256	979bbdc3a0c972e4aceb035538475b8ad27d5aec1336094bd3eb3177d92bb218
+theory_q	5bc6b0dfcf34b0aa8c86d7fbdf8d43878ca9c7eef3d16742950e5bbca99e0d65
+records_q	6c149f5eceada3e734b050d3827df7e98df179a637f30e0f1b8ae59570dcd5f8
+measured_recipe_sha256	575102a2908c332d96a4af3f7c39b581f3432d057c48cd9d5c673776dcb70144
+result	8 query forms, 2 module directives, and 2/2 E1 witnesses
+controls	6/6 syntax controls and 4/4 E1 mutants
+premise	GlobalWf

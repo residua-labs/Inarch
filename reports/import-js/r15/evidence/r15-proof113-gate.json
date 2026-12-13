@@ -1,0 +1,1209 @@
+{
+  "axioms": {
+    "allowed_axioms": [
+      "propext",
+      "Quot.sound",
+      "Classical.choice"
+    ],
+    "classical_choice_theorems": [],
+    "evidence": {
+      "axioms_attach_env": {
+        "path": "artifacts/r15-proof113-axioms-attach.env",
+        "sha256": "1c6554b6316579b4fe788925259b05629c1d0b0ab5bd55f73f3d9fe5c07fc820"
+      },
+      "axioms_job_log": {
+        "path": "artifacts/r15-proof113-axioms-job.log",
+        "sha256": "df56fe425b4b173427103e43122a5fdb1f436cd330bb4a7e53e0151994e2180f"
+      }
+    },
+    "job_id": "r15-proof113-axioms-20261210-112812-85914",
+    "output_evidence_kind": "remote_run_job_log",
+    "probe": {
+      "path": "artifacts/r15-proof113-axioms-probe.lean",
+      "sha256": "1caa877a1e7bc154d8165d901a87b8cc4603528f0cac427153728484f3ca0790"
+    },
+    "sorry_ax_free": true,
+    "theorem_count": 113,
+    "theorems": [
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalEBigInt' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.EBigInt",
+        "module": "EsmetaIR.Proofs.Literals",
+        "theorem": "EsmetaIR.Proofs.evalEBigInt"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalEBool' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.EBool",
+        "module": "EsmetaIR.Proofs.Literals",
+        "theorem": "EsmetaIR.Proofs.evalEBool"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalECodeUnit' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.ECodeUnit",
+        "module": "EsmetaIR.Proofs.Literals",
+        "theorem": "EsmetaIR.Proofs.evalECodeUnit"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalEEnum' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.EEnum",
+        "module": "EsmetaIR.Proofs.Literals",
+        "theorem": "EsmetaIR.Proofs.evalEEnum"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalEGrammarSymbol' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.EGrammarSymbol",
+        "module": "EsmetaIR.Proofs.Literals",
+        "theorem": "EsmetaIR.Proofs.evalEGrammarSymbol"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalEInfinity' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.EInfinity",
+        "module": "EsmetaIR.Proofs.Literals",
+        "theorem": "EsmetaIR.Proofs.evalEInfinity"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalEMath' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.EMath",
+        "module": "EsmetaIR.Proofs.Literals",
+        "theorem": "EsmetaIR.Proofs.evalEMath"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalENull' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.ENull",
+        "module": "EsmetaIR.Proofs.Literals",
+        "theorem": "EsmetaIR.Proofs.evalENull"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalENumber' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.ENumber",
+        "module": "EsmetaIR.Proofs.Literals",
+        "theorem": "EsmetaIR.Proofs.evalENumber"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalEStr' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.EStr",
+        "module": "EsmetaIR.Proofs.Literals",
+        "theorem": "EsmetaIR.Proofs.evalEStr"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalEUndef' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.EUndef",
+        "module": "EsmetaIR.Proofs.Literals",
+        "theorem": "EsmetaIR.Proofs.evalEUndef"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalEYet' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.EYet",
+        "module": "EsmetaIR.Proofs.Refusal",
+        "theorem": "EsmetaIR.Proofs.evalEYet"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalETrim' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.ETrim",
+        "module": "EsmetaIR.Proofs.Trim",
+        "theorem": "EsmetaIR.Proofs.evalETrim"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalEUnary' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.EUnary",
+        "module": "EsmetaIR.Proofs.Unary",
+        "theorem": "EsmetaIR.Proofs.evalEUnary"
+      },
+      {
+        "axioms": [
+          "propext"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.unaryAbs' depends on axioms: [propext]",
+        "constructor": "uop.Abs",
+        "module": "EsmetaIR.Proofs.Unary",
+        "theorem": "EsmetaIR.Proofs.unaryAbs"
+      },
+      {
+        "axioms": [
+          "propext"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.unaryFloor' depends on axioms: [propext]",
+        "constructor": "uop.Floor",
+        "module": "EsmetaIR.Proofs.Unary",
+        "theorem": "EsmetaIR.Proofs.unaryFloor"
+      },
+      {
+        "axioms": [
+          "propext"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.unaryNeg' depends on axioms: [propext]",
+        "constructor": "uop.Neg",
+        "module": "EsmetaIR.Proofs.Unary",
+        "theorem": "EsmetaIR.Proofs.unaryNeg"
+      },
+      {
+        "axioms": [
+          "propext"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.unaryNot' depends on axioms: [propext]",
+        "constructor": "uop.Not",
+        "module": "EsmetaIR.Proofs.Unary",
+        "theorem": "EsmetaIR.Proofs.unaryNot"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.unaryBNot' depends on axioms: [propext, Quot.sound]",
+        "constructor": "uop.BNot",
+        "module": "EsmetaIR.Proofs.Unary",
+        "theorem": "EsmetaIR.Proofs.unaryBNot"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalESizeOf' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.ESizeOf",
+        "module": "EsmetaIR.Proofs.Size",
+        "theorem": "EsmetaIR.Proofs.evalESizeOf"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalECopy' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.ECopy",
+        "module": "EsmetaIR.Proofs.Copy",
+        "theorem": "EsmetaIR.Proofs.evalECopy"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalEList' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.EList",
+        "module": "EsmetaIR.Proofs.List",
+        "theorem": "EsmetaIR.Proofs.evalEList"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalELexical' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.ELexical",
+        "module": "EsmetaIR.Proofs.Lexical",
+        "theorem": "EsmetaIR.Proofs.evalELexical"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalEInstanceOf' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.EInstanceOf",
+        "module": "EsmetaIR.Proofs.InstanceOf",
+        "theorem": "EsmetaIR.Proofs.evalEInstanceOf"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalESyntactic' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.ESyntactic",
+        "module": "EsmetaIR.Proofs.Syntactic",
+        "theorem": "EsmetaIR.Proofs.evalESyntactic"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalETypeOf' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.ETypeOf",
+        "module": "EsmetaIR.Proofs.TypeOf",
+        "theorem": "EsmetaIR.Proofs.evalETypeOf"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalERecord' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.ERecord",
+        "module": "EsmetaIR.Proofs.Record",
+        "theorem": "EsmetaIR.Proofs.evalERecord"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalIExpr' depends on axioms: [propext, Quot.sound]",
+        "constructor": "inst.IExpr",
+        "module": "EsmetaIR.Proofs.ExprInst",
+        "theorem": "EsmetaIR.Proofs.evalIExpr"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalILet' depends on axioms: [propext, Quot.sound]",
+        "constructor": "inst.ILet",
+        "module": "EsmetaIR.Proofs.ExprInst",
+        "theorem": "EsmetaIR.Proofs.evalILet"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalINop' depends on axioms: [propext, Quot.sound]",
+        "constructor": "inst.INop",
+        "module": "EsmetaIR.Proofs.ExprInst",
+        "theorem": "EsmetaIR.Proofs.evalINop"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalIReturn' depends on axioms: [propext, Quot.sound]",
+        "constructor": "inst.IReturn",
+        "module": "EsmetaIR.Proofs.ExprInst",
+        "theorem": "EsmetaIR.Proofs.evalIReturn"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalIIf' depends on axioms: [propext, Quot.sound]",
+        "constructor": "inst.IIf",
+        "module": "EsmetaIR.Proofs.ExprInst",
+        "theorem": "EsmetaIR.Proofs.evalIIf"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalIWhile' depends on axioms: [propext, Quot.sound]",
+        "constructor": "inst.IWhile",
+        "module": "EsmetaIR.Proofs.ExprInst",
+        "theorem": "EsmetaIR.Proofs.evalIWhile"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalISeq' depends on axioms: [propext, Quot.sound]",
+        "constructor": "inst.ISeq",
+        "module": "EsmetaIR.Proofs.ExprInst",
+        "theorem": "EsmetaIR.Proofs.evalISeq"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalIPush' depends on axioms: [propext, Quot.sound]",
+        "constructor": "inst.IPush",
+        "module": "EsmetaIR.Proofs.ExprInst",
+        "theorem": "EsmetaIR.Proofs.evalIPush"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalIPop' depends on axioms: [propext, Quot.sound]",
+        "constructor": "inst.IPop",
+        "module": "EsmetaIR.Proofs.ExprInst",
+        "theorem": "EsmetaIR.Proofs.evalIPop"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalIAssign' depends on axioms: [propext, Quot.sound]",
+        "constructor": "inst.IAssign",
+        "module": "EsmetaIR.Proofs.ExprInst",
+        "theorem": "EsmetaIR.Proofs.evalIAssign"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalIExpand' depends on axioms: [propext, Quot.sound]",
+        "constructor": "inst.IExpand",
+        "module": "EsmetaIR.Proofs.ExprInst",
+        "theorem": "EsmetaIR.Proofs.evalIExpand"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalIDelete' depends on axioms: [propext, Quot.sound]",
+        "constructor": "inst.IDelete",
+        "module": "EsmetaIR.Proofs.ExprInst",
+        "theorem": "EsmetaIR.Proofs.evalIDelete"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalNameRef' depends on axioms: [propext, Quot.sound]",
+        "constructor": "ref.Name",
+        "module": "EsmetaIR.Proofs.VariableRef",
+        "theorem": "EsmetaIR.Proofs.evalNameRef"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalTempRef' depends on axioms: [propext, Quot.sound]",
+        "constructor": "ref.Temp",
+        "module": "EsmetaIR.Proofs.VariableRef",
+        "theorem": "EsmetaIR.Proofs.evalTempRef"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalGlobalRef' depends on axioms: [propext, Quot.sound]",
+        "constructor": "ref.Global",
+        "module": "EsmetaIR.Proofs.VariableRef",
+        "theorem": "EsmetaIR.Proofs.evalGlobalRef"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalFieldRef' depends on axioms: [propext, Quot.sound]",
+        "constructor": "ref.Field",
+        "module": "EsmetaIR.Proofs.VariableRef",
+        "theorem": "EsmetaIR.Proofs.evalFieldRef"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalERef' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.ERef",
+        "module": "EsmetaIR.Proofs.VariableRef",
+        "theorem": "EsmetaIR.Proofs.evalERef"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalETypeCheck' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.ETypeCheck",
+        "module": "EsmetaIR.Proofs.TypeCheck",
+        "theorem": "EsmetaIR.Proofs.evalETypeCheck"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalBinaryAnd' depends on axioms: [propext, Quot.sound]",
+        "constructor": "bop.And",
+        "module": "EsmetaIR.Proofs.Binary",
+        "theorem": "EsmetaIR.Proofs.evalBinaryAnd"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalBinaryOr' depends on axioms: [propext, Quot.sound]",
+        "constructor": "bop.Or",
+        "module": "EsmetaIR.Proofs.Binary",
+        "theorem": "EsmetaIR.Proofs.evalBinaryOr"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalBinaryXor' depends on axioms: [propext, Quot.sound]",
+        "constructor": "bop.Xor",
+        "module": "EsmetaIR.Proofs.Binary",
+        "theorem": "EsmetaIR.Proofs.evalBinaryXor"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalBinaryEqual' depends on axioms: [propext, Quot.sound]",
+        "constructor": "bop.Equal",
+        "module": "EsmetaIR.Proofs.Binary",
+        "theorem": "EsmetaIR.Proofs.evalBinaryEqual"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalBinaryAdd' depends on axioms: [propext, Quot.sound]",
+        "constructor": "bop.Add",
+        "module": "EsmetaIR.Proofs.Binary",
+        "theorem": "EsmetaIR.Proofs.evalBinaryAdd"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalBinarySub' depends on axioms: [propext, Quot.sound]",
+        "constructor": "bop.Sub",
+        "module": "EsmetaIR.Proofs.Binary",
+        "theorem": "EsmetaIR.Proofs.evalBinarySub"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalBinaryMul' depends on axioms: [propext, Quot.sound]",
+        "constructor": "bop.Mul",
+        "module": "EsmetaIR.Proofs.Binary",
+        "theorem": "EsmetaIR.Proofs.evalBinaryMul"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalBinaryDiv' depends on axioms: [propext, Quot.sound]",
+        "constructor": "bop.Div",
+        "module": "EsmetaIR.Proofs.Binary",
+        "theorem": "EsmetaIR.Proofs.evalBinaryDiv"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalBinaryLt' depends on axioms: [propext, Quot.sound]",
+        "constructor": "bop.Lt",
+        "module": "EsmetaIR.Proofs.Binary",
+        "theorem": "EsmetaIR.Proofs.evalBinaryLt"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalBinaryMod' depends on axioms: [propext, Quot.sound]",
+        "constructor": "bop.Mod",
+        "module": "EsmetaIR.Proofs.Binary",
+        "theorem": "EsmetaIR.Proofs.evalBinaryMod"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalBinaryBAnd' depends on axioms: [propext, Quot.sound]",
+        "constructor": "bop.BAnd",
+        "module": "EsmetaIR.Proofs.Binary",
+        "theorem": "EsmetaIR.Proofs.evalBinaryBAnd"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalBinaryBOr' depends on axioms: [propext, Quot.sound]",
+        "constructor": "bop.BOr",
+        "module": "EsmetaIR.Proofs.Binary",
+        "theorem": "EsmetaIR.Proofs.evalBinaryBOr"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalBinaryBXOr' depends on axioms: [propext, Quot.sound]",
+        "constructor": "bop.BXOr",
+        "module": "EsmetaIR.Proofs.Binary",
+        "theorem": "EsmetaIR.Proofs.evalBinaryBXOr"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalBinaryLShift' depends on axioms: [propext, Quot.sound]",
+        "constructor": "bop.LShift",
+        "module": "EsmetaIR.Proofs.Binary",
+        "theorem": "EsmetaIR.Proofs.evalBinaryLShift"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalBinaryRShift' depends on axioms: [propext, Quot.sound]",
+        "constructor": "bop.RShift",
+        "module": "EsmetaIR.Proofs.Binary",
+        "theorem": "EsmetaIR.Proofs.evalBinaryRShift"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalEExists' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.EExists",
+        "module": "EsmetaIR.Proofs.Exists",
+        "theorem": "EsmetaIR.Proofs.evalEExists"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalESubstring' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.ESubstring",
+        "module": "EsmetaIR.Proofs.Substring",
+        "theorem": "EsmetaIR.Proofs.evalESubstring"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalEClo' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.EClo",
+        "module": "EsmetaIR.Proofs.Closure",
+        "theorem": "EsmetaIR.Proofs.evalEClo"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalECont' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.ECont",
+        "module": "EsmetaIR.Proofs.Continuation",
+        "theorem": "EsmetaIR.Proofs.evalECont"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalEMathOp' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.EMathOp",
+        "module": "EsmetaIR.Proofs.MathOperation",
+        "theorem": "EsmetaIR.Proofs.evalEMathOp"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalMathAcos' depends on axioms: [propext, Quot.sound]",
+        "constructor": "mop.Acos",
+        "module": "EsmetaIR.Proofs.MathOperation",
+        "theorem": "EsmetaIR.Proofs.evalMathAcos"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalMathAcosh' depends on axioms: [propext, Quot.sound]",
+        "constructor": "mop.Acosh",
+        "module": "EsmetaIR.Proofs.MathOperation",
+        "theorem": "EsmetaIR.Proofs.evalMathAcosh"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalMathAsin' depends on axioms: [propext, Quot.sound]",
+        "constructor": "mop.Asin",
+        "module": "EsmetaIR.Proofs.MathOperation",
+        "theorem": "EsmetaIR.Proofs.evalMathAsin"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalMathAsinh' depends on axioms: [propext, Quot.sound]",
+        "constructor": "mop.Asinh",
+        "module": "EsmetaIR.Proofs.MathOperation",
+        "theorem": "EsmetaIR.Proofs.evalMathAsinh"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalMathAtan' depends on axioms: [propext, Quot.sound]",
+        "constructor": "mop.Atan",
+        "module": "EsmetaIR.Proofs.MathOperation",
+        "theorem": "EsmetaIR.Proofs.evalMathAtan"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalMathAtan2' depends on axioms: [propext, Quot.sound]",
+        "constructor": "mop.Atan2",
+        "module": "EsmetaIR.Proofs.MathOperation",
+        "theorem": "EsmetaIR.Proofs.evalMathAtan2"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalMathAtanh' depends on axioms: [propext, Quot.sound]",
+        "constructor": "mop.Atanh",
+        "module": "EsmetaIR.Proofs.MathOperation",
+        "theorem": "EsmetaIR.Proofs.evalMathAtanh"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalMathCbrt' depends on axioms: [propext, Quot.sound]",
+        "constructor": "mop.Cbrt",
+        "module": "EsmetaIR.Proofs.MathOperation",
+        "theorem": "EsmetaIR.Proofs.evalMathCbrt"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalMathCos' depends on axioms: [propext, Quot.sound]",
+        "constructor": "mop.Cos",
+        "module": "EsmetaIR.Proofs.MathOperation",
+        "theorem": "EsmetaIR.Proofs.evalMathCos"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalMathCosh' depends on axioms: [propext, Quot.sound]",
+        "constructor": "mop.Cosh",
+        "module": "EsmetaIR.Proofs.MathOperation",
+        "theorem": "EsmetaIR.Proofs.evalMathCosh"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalMathExp' depends on axioms: [propext, Quot.sound]",
+        "constructor": "mop.Exp",
+        "module": "EsmetaIR.Proofs.MathOperation",
+        "theorem": "EsmetaIR.Proofs.evalMathExp"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalMathExpm1' depends on axioms: [propext, Quot.sound]",
+        "constructor": "mop.Expm1",
+        "module": "EsmetaIR.Proofs.MathOperation",
+        "theorem": "EsmetaIR.Proofs.evalMathExpm1"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalMathLog' depends on axioms: [propext, Quot.sound]",
+        "constructor": "mop.Log",
+        "module": "EsmetaIR.Proofs.MathOperation",
+        "theorem": "EsmetaIR.Proofs.evalMathLog"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalMathLog10' depends on axioms: [propext, Quot.sound]",
+        "constructor": "mop.Log10",
+        "module": "EsmetaIR.Proofs.MathOperation",
+        "theorem": "EsmetaIR.Proofs.evalMathLog10"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalMathLog2' depends on axioms: [propext, Quot.sound]",
+        "constructor": "mop.Log2",
+        "module": "EsmetaIR.Proofs.MathOperation",
+        "theorem": "EsmetaIR.Proofs.evalMathLog2"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalMathSin' depends on axioms: [propext, Quot.sound]",
+        "constructor": "mop.Sin",
+        "module": "EsmetaIR.Proofs.MathOperation",
+        "theorem": "EsmetaIR.Proofs.evalMathSin"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalMathSinh' depends on axioms: [propext, Quot.sound]",
+        "constructor": "mop.Sinh",
+        "module": "EsmetaIR.Proofs.MathOperation",
+        "theorem": "EsmetaIR.Proofs.evalMathSinh"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalMathSqrt' depends on axioms: [propext, Quot.sound]",
+        "constructor": "mop.Sqrt",
+        "module": "EsmetaIR.Proofs.MathOperation",
+        "theorem": "EsmetaIR.Proofs.evalMathSqrt"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalMathTan' depends on axioms: [propext, Quot.sound]",
+        "constructor": "mop.Tan",
+        "module": "EsmetaIR.Proofs.MathOperation",
+        "theorem": "EsmetaIR.Proofs.evalMathTan"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalMathTanh' depends on axioms: [propext, Quot.sound]",
+        "constructor": "mop.Tanh",
+        "module": "EsmetaIR.Proofs.MathOperation",
+        "theorem": "EsmetaIR.Proofs.evalMathTanh"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalBinaryPow' depends on axioms: [propext, Quot.sound]",
+        "constructor": "bop.Pow",
+        "module": "EsmetaIR.Proofs.Power",
+        "theorem": "EsmetaIR.Proofs.evalBinaryPow"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalVariadicMin' depends on axioms: [propext, Quot.sound]",
+        "constructor": "vop.Min",
+        "module": "EsmetaIR.Proofs.Variadic",
+        "theorem": "EsmetaIR.Proofs.evalVariadicMin"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalVariadicMax' depends on axioms: [propext, Quot.sound]",
+        "constructor": "vop.Max",
+        "module": "EsmetaIR.Proofs.Variadic",
+        "theorem": "EsmetaIR.Proofs.evalVariadicMax"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalVariadicConcat' depends on axioms: [propext, Quot.sound]",
+        "constructor": "vop.Concat",
+        "module": "EsmetaIR.Proofs.Variadic",
+        "theorem": "EsmetaIR.Proofs.evalVariadicConcat"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalEVariadic' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.EVariadic",
+        "module": "EsmetaIR.Proofs.Variadic",
+        "theorem": "EsmetaIR.Proofs.evalEVariadic"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalERandom' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.ERandom",
+        "module": "EsmetaIR.Proofs.Random",
+        "theorem": "EsmetaIR.Proofs.evalERandom"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.assignGlobalVariable' depends on axioms: [propext, Quot.sound]",
+        "constructor": "var.Global",
+        "module": "EsmetaIR.Proofs.Variable",
+        "theorem": "EsmetaIR.Proofs.assignGlobalVariable"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.assignNameVariable' depends on axioms: [propext, Quot.sound]",
+        "constructor": "var.Name",
+        "module": "EsmetaIR.Proofs.Variable",
+        "theorem": "EsmetaIR.Proofs.assignNameVariable"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.assignTempVariable' depends on axioms: [propext, Quot.sound]",
+        "constructor": "var.Temp",
+        "module": "EsmetaIR.Proofs.Variable",
+        "theorem": "EsmetaIR.Proofs.assignTempVariable"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalBinaryEq' depends on axioms: [propext, Quot.sound]",
+        "constructor": "bop.Eq",
+        "module": "EsmetaIR.Proofs.Equality",
+        "theorem": "EsmetaIR.Proofs.evalBinaryEq"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalEContains' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.EContains",
+        "module": "EsmetaIR.Proofs.Contains",
+        "theorem": "EsmetaIR.Proofs.evalEContains"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalToCodeUnit' depends on axioms: [propext, Quot.sound]",
+        "constructor": "cop.ToCodeUnit",
+        "module": "EsmetaIR.Proofs.ToCodeUnit",
+        "theorem": "EsmetaIR.Proofs.evalToCodeUnit"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalToMath' depends on axioms: [propext, Quot.sound]",
+        "constructor": "cop.ToMath",
+        "module": "EsmetaIR.Proofs.ToMath",
+        "theorem": "EsmetaIR.Proofs.evalToMath"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalEConvert' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.EConvert",
+        "module": "EsmetaIR.Proofs.Convert",
+        "theorem": "EsmetaIR.Proofs.evalEConvert"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalBinaryExpression' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.EBinary",
+        "module": "EsmetaIR.Proofs.BinaryExpression",
+        "theorem": "EsmetaIR.Proofs.evalBinaryExpression"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.stepICall' depends on axioms: [propext, Quot.sound]",
+        "constructor": "inst.ICall",
+        "module": "EsmetaIR.Proofs.Call",
+        "theorem": "EsmetaIR.Proofs.stepICall"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalToNumber' depends on axioms: [propext, Quot.sound]",
+        "constructor": "cop.ToNumber",
+        "module": "EsmetaIR.Proofs.ToNumber",
+        "theorem": "EsmetaIR.Proofs.evalToNumber"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.stepISdoCall' depends on axioms: [propext, Quot.sound]",
+        "constructor": "inst.ISdoCall",
+        "module": "EsmetaIR.Proofs.SdoCall",
+        "theorem": "EsmetaIR.Proofs.stepISdoCall"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalToApproxNumber' depends on axioms: [propext, Quot.sound]",
+        "constructor": "cop.ToApproxNumber",
+        "module": "EsmetaIR.Proofs.ToApproxNumber",
+        "theorem": "EsmetaIR.Proofs.evalToApproxNumber"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalToBigInt' depends on axioms: [propext, Quot.sound]",
+        "constructor": "cop.ToBigInt",
+        "module": "EsmetaIR.Proofs.ToBigInt",
+        "theorem": "EsmetaIR.Proofs.evalToBigInt"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalSourceText' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.ESourceText",
+        "module": "EsmetaIR.Proofs.SourceText",
+        "theorem": "EsmetaIR.Proofs.evalSourceText"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalKeys' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.EKeys",
+        "module": "EsmetaIR.Proofs.Keys",
+        "theorem": "EsmetaIR.Proofs.evalKeys"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalToStr' depends on axioms: [propext, Quot.sound]",
+        "constructor": "cop.ToStr",
+        "module": "EsmetaIR.Proofs.ToStr",
+        "theorem": "EsmetaIR.Proofs.evalToStr"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalMap' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.EMap",
+        "module": "EsmetaIR.Proofs.Map",
+        "theorem": "EsmetaIR.Proofs.evalMap"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalAssert' depends on axioms: [propext, Quot.sound]",
+        "constructor": "inst.IAssert",
+        "module": "EsmetaIR.Proofs.Assert",
+        "theorem": "EsmetaIR.Proofs.evalAssert"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalParse' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.EParse",
+        "module": "EsmetaIR.Proofs.Parse",
+        "theorem": "EsmetaIR.Proofs.evalParse"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalPrint' depends on axioms: [propext, Quot.sound]",
+        "constructor": "inst.IPrint",
+        "module": "EsmetaIR.Proofs.Print",
+        "theorem": "EsmetaIR.Proofs.evalPrint"
+      },
+      {
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "axioms_line": "'EsmetaIR.Proofs.evalEDebug' depends on axioms: [propext, Quot.sound]",
+        "constructor": "expr.EDebug",
+        "module": "EsmetaIR.Proofs.Debug",
+        "theorem": "EsmetaIR.Proofs.evalEDebug"
+      }
+    ]
+  },
+  "counts": {
+    "axioms_theorems": 113,
+    "mutant_total": 211,
+    "mutants_rejected": 211,
+    "proof_total": 113,
+    "proofs": 113,
+    "sorry_ax_theorems": 0
+  },
+  "gate": {
+    "evidence": {
+      "gate_attach_env": {
+        "path": "artifacts/r15-proof113-gate-attach.env",
+        "sha256": "a35e0892e9affad1157d49d0b109466290b94251d05b96480fe083b419c1fe8f"
+      },
+      "gate_job_log": {
+        "path": "artifacts/r15-proof113-gate-job.log",
+        "sha256": "6402bfce6c0f84d191adada01fc85bab4856860a6d38d9ed42f5121243e4a87e"
+      }
+    },
+    "final_head": "112a70a797e84821fe913888e2d8169f6e656211",
+    "input_head": "ca470746bce458ecad2e5971ba73bbd94bbdca5a",
+    "jdk": {
+      "archive_sha256": "82172b79a4e4a8546e2538c525b63e020f419922a5d30f9873bbb832ce95637b",
+      "computed_archive_sha256": "82172b79a4e4a8546e2538c525b63e020f419922a5d30f9873bbb832ce95637b",
+      "line": "R15 PROOF JDK path=/var/lib/residua-staged/jdk/82172b79a4e4a8546e2538c525b63e020f419922a5d30f9873bbb832ce95637b/jdk-27.0.1.1 archive_sha256=82172b79a4e4a8546e2538c525b63e020f419922a5d30f9873bbb832ce95637b computed_archive_sha256=82172b79a4e4a8546e2538c525b63e020f419922a5d30f9873bbb832ce95637b tree_sha256=bed8356ed1e4f7f673b91acd5c856a89e53df257bf05387c0dbc81da236ad8af",
+      "path": "/var/lib/residua-staged/jdk/82172b79a4e4a8546e2538c525b63e020f419922a5d30f9873bbb832ce95637b/jdk-27.0.1.1",
+      "tree_sha256": "bed8356ed1e4f7f673b91acd5c856a89e53df257bf05387c0dbc81da236ad8af"
+    },
+    "job_id": "r15-proof113-final6-20261210-082901-97825",
+    "mutants": {
+      "rejected": 211,
+      "total": 211
+    },
+    "output_evidence_kind": "remote_run_job_log",
+    "proofs": {
+      "proved": 113,
+      "total": 113
+    }
+  },
+  "readset_check": {
+    "diff_files": [
+      "artifacts/r15-proof113-axioms-probe.lean",
+      "tools/merge_r15_executable_union.py"
+    ],
+    "intersection": [],
+    "intersection_empty": true,
+    "kind": "static_import_closure",
+    "method": "theorem proof modules plus their recursive Lean imports, EsmetaIR.Boundary, the proof runner with its recursive local Python imports and Java harness, all Lean test sources, pinned proof data artifacts, and lake toolchain inputs; static superset, not an observed readset",
+    "proof_gate_read_set_count": 229,
+    "proof_gate_read_set_sha256": "d4c4caccda02dff17f5bf3c5c7db9da4da813abb16915ee427741e54cc39035b",
+    "rerun_of_job_id": "r15-proof113-union-20261210-035344-27018"
+  },
+  "schema": "r15-proof113-gate-v1"
+}

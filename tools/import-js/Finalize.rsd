@@ -1,0 +1,182 @@
+-- Re-validate the pinned R15 JS closure evidence and write the main-tree closure record.
+-- The producer pipeline is intentionally not ported here; this checker consumes frozen evidence by q.
+import Lean
+import GraphStore
+
+open System
+open Rhizome.Store
+
+def run (cmd : String) (args : List String) : IO String := do
+  let r ← IO.Process.output { cmd := cmd, args := args.toArray }
+  unless r.exitCode == 0 do
+    throw (IO.userError s!"{cmd} failed rc={r.exitCode}: {r.stderr.trim}")
+  return r.stdout.trim
+
+def evidenceBytes (path : String) : IO ByteArray :=
+  IO.FS.readBinFile (⟨path⟩ : System.FilePath)
+
+def evidenceQ (bytes : ByteArray) : String :=
+  qOfHex "blob" bytes
+
+def evidenceDigest (bytes : ByteArray) : String :=
+  digestHexBA bytes
+
+def jq (file : String) (query : String) : IO String :=
+  run "jq" ["-r", query, file]
+
+def linesOf (s : String) : List String :=
+  (s.splitOn "\n").filter (· != "")
+
+def hasSubstring (text needle : String) : Bool :=
+  (text.splitOn needle).length > 1
+
+def countLinesStarting (text : String) (pref : String) : Nat :=
+  (linesOf text).filter (fun line => line.startsWith pref) |>.length
+
+def require (ok : Bool) (msg : String) : IO Unit :=
+  unless ok do throw (IO.userError msg)
+
+structure EvidenceRow where
+  path : String
+  q : String
+  size : Nat
+  presence : String
+  source : String
+
+def parseRow (line : String) : Option EvidenceRow :=
+  match line.splitOn "\t" with
+  | [path,q,size,presence,source] => some ⟨path,q,size.toNat!,presence,source⟩
+  | _ => none
+
+def readManifest (path : String) : IO (List EvidenceRow) := do
+  let text ← IO.FS.readFile path
+  return (linesOf text).filterMap fun line =>
+    if line.startsWith "#" then none else parseRow line
+
+def evidenceFile (root : String) (row : EvidenceRow) : IO String := do
+  let treePath := root ++ "/reports/import-js/r15/" ++ row.path
+  if ← FilePath.pathExists treePath then
+    return treePath
+  let some external ← IO.getEnv "JS_R15_EXTERNAL_ROOT"
+    | throw (IO.userError s!"missing evidence bytes for {row.path}; set JS_R15_EXTERNAL_ROOT or materialize the q store")
+  return external ++ "/" ++ row.source
+
+def checkEvidenceRow (root : String) (row : EvidenceRow) : IO Unit := do
+  let file ← evidenceFile root row
+  require (← FilePath.pathExists file) s!"missing evidence file {row.path}"
+  let bytes ← evidenceBytes file
+  let q := evidenceQ bytes
+  require (q == row.q) s!"q mismatch {row.path}: {q} != {row.q}"
+  require (bytes.size == row.size) s!"size mismatch {row.path}: {bytes.size} != {row.size}"
+
+def checkEvidence (root : String) (rows : List EvidenceRow) : IO Unit := do
+  let tasks ← rows.mapM fun row =>
+    IO.asTask (checkEvidenceRow root row) Task.Priority.dedicated
+  let mut failure : Option IO.Error := none
+  for task in tasks do
+    match task.get with
+    | .ok _ => pure ()
+    | .error error => failure := some error
+  if let some error := failure then throw error
+
+def rowFor (rows : List EvidenceRow) (path : String) : IO EvidenceRow := do
+  let found := rows.filter (·.path == path)
+  match found with
+  | [row] => return row
+  | _ => throw (IO.userError s!"manifest does not name exactly one row for {path}")
+
+def moduleFile (root : String) (module : String) : String :=
+  root ++ "/semantics/Js/" ++ String.intercalate "/" (module.splitOn ".") ++ ".lean"
+
+def importsOf (root : String) (module : String) : IO (List String) := do
+  let file := moduleFile root module
+  unless ← FilePath.pathExists file do return []
+  let text ← IO.FS.readFile file
+  return ((linesOf text).filterMap fun line =>
+    if line.startsWith "import " then some ((line.drop 7).trim) else none)
+
+partial def importClosureAux (root : String) (todo : List String) (seen : List String) : IO (List String) := do
+  match todo with
+  | [] => return seen
+  | x :: rest =>
+    if seen.contains x then
+      importClosureAux root rest seen
+    else
+      let xs ← importsOf root x
+      importClosureAux root (rest ++ xs) (x :: seen)
+
+def probeModules (root : String) : IO (List String) := do
+  let probe := root ++ "/reports/import-js/r15/evidence/r15-proof113-axioms-probe.lean"
+  let text ← IO.FS.readFile probe
+  return (linesOf text).filterMap fun line =>
+    if line.startsWith "import " then some ((line.drop 7).trim) else none
+
+def writeClosure (root : String) (head : String) (rows : List EvidenceRow) (readset : List String) : IO String := do
+  let j1 ← rowFor rows "evidence/r15-j1-refusals.json"
+  let adm ← rowFor rows "evidence/incremental-closure.json"
+  let union ← rowFor rows "evidence/r15-executable-union.json"
+  let gate ← rowFor rows "evidence/r15-proof113-gate.json"
+  let j1f ← evidenceFile root j1
+  let admf ← evidenceFile root adm
+  let unionf ← evidenceFile root union
+  require ((← jq admf ".admitted | length") == "1061") "J1 admitted count is not 1061"
+  require ((← jq j1f ".refused | keys | length") == "1937") "J1 refusal artifact does not name 1937 rows"
+  require ((← jq j1f ".counts.admitted") == "1061") "J1 admitted counter mismatch"
+  require ((← jq j1f ".counts.refused") == "1937") "J1 refusal counter mismatch"
+  require ((← jq unionf ".counts.executable_admitted") == "546") "J2 executable counter mismatch"
+  require ((← jq unionf ".counts.e2e_equal") == "32900") "J4 e2e equality counter mismatch"
+  require ((← jq unionf ".counts.e2e_diffs") == "0") "J4 e2e diff counter mismatch"
+  let admDigest := evidenceDigest (← evidenceBytes admf)
+  require ((← jq j1f ".admission_closure_sha256") == admDigest) "J1 refusal artifact does not bind admission closure legacy digest"
+  require ((← jq unionf ".current_admission_closure_sha256") == admDigest) "union artifact does not bind admission closure legacy digest"
+  let readsetText := String.intercalate "\n" readset.reverse ++ "\n"
+  let readsetQ := evidenceQ readsetText.toUTF8
+  let pending := rows.filter (·.presence == "pending-store") |>.length
+  let artifactJson := fun label row =>
+    "\n    {\"condition\": \"" ++ label ++ "\", \"path\": \"" ++ row.path ++
+    "\", \"q\": \"" ++ row.q ++ "\", \"q_kind\": \"blob\", \"size\": " ++ toString row.size ++
+    ", \"presence\": \"" ++ row.presence ++ "\"}"
+  let text :=
+    "{\n" ++
+    "  \"schema\": \"r15-closure-v3-main-import\",\n" ++
+    s!"  \"head_of_record\": \"{head}\",\n" ++
+    "  \"closure_claim\": 1,\n" ++
+    s!"  \"pending_store_rows\": {pending},\n" ++
+    "  \"counts\": {\"admission\": 1061, \"admission_total\": 2998, \"executable\": 546, \"executable_total\": 2998, \"proofs\": 113, \"proof_total\": 113, \"e2e\": 32900},\n" ++
+    "  \"proof_readset\": {\"kind\": \"static_import_closure_main\", \"q_kind\": \"blob\", \"count\": " ++ toString readset.length ++ ", \"q\": \"" ++ readsetQ ++ "\"},\n" ++
+    "  \"evidence_artifacts\": [" ++
+    artifactJson "J1 refusal artifact" j1 ++ "," ++
+    artifactJson "J1 admission closure" adm ++ "," ++
+    artifactJson "J2 executable and J4 end-to-end union" union ++ "," ++
+    artifactJson "J3 proof gate" gate ++
+    "\n  ]\n}\n"
+  let out := root ++ "/reports/import-js/r15/r15-closure.json"
+  IO.FS.writeFile out text
+  return out
+
+def main (args : List String) : IO Unit := do
+  let root := (← IO.currentDir).toString
+  let head ← match args with
+    | [h] => pure h
+    | _ => run "git" ["-C", root, "rev-parse", "HEAD"]
+  let manifest := root ++ "/reports/import-js/r15/MANIFEST.tsv"
+  let rows ← readManifest manifest
+  require (rows.length == 18) s!"manifest row count {rows.length} != 18"
+  checkEvidence root rows
+  let gateLog ← IO.FS.readFile (root ++ "/reports/import-js/r15/evidence/r15-proof113-gate-job.log")
+  require (hasSubstring gateLog "R15 SEMANTIC PROOFS proofs=113/113 mutants=211/211") "gate final proof line missing or wrong"
+  require (hasSubstring gateLog "::rr::end rc=0") "gate job did not end rc=0"
+  require (countLinesStarting gateLog "R15 PROOF " == 114) "gate ledger does not contain 113 proof rows plus its JDK pin row"
+  require (hasSubstring gateLog "R15 PROOF JDK path=") "gate JDK digest line missing"
+  let axLog ← IO.FS.readFile (root ++ "/reports/import-js/r15/evidence/r15-proof113-axioms-job.log")
+  require (countLinesStarting axLog "'EsmetaIR.Proofs." == 113) "axioms log does not contain exactly 113 theorem rows"
+  require (!hasSubstring axLog "sorryAx") "axioms log contains sorryAx"
+  require (!hasSubstring axLog "Classical.choice") "axioms log contains Classical.choice"
+  require (hasSubstring axLog "::rr::end rc=0") "axioms job did not end rc=0"
+  let mods ← probeModules root
+  require (mods.length == 44) s!"probe import count {mods.length} != 44"
+  for m in mods do
+    require (← FilePath.pathExists (moduleFile root m)) s!"probe import missing on main: {m}"
+  let closure ← importClosureAux root mods []
+  let out ← writeClosure root head rows closure
+  IO.println s!"R15 MAIN CLOSURE proofs=113/113 mutants=211/211 evidence_rows={rows.length} pending_store={rows.filter (·.presence == "pending-store") |>.length} readset={closure.length} closure={out}"

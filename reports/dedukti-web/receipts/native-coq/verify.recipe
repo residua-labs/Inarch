@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+import csv
+import gzip
+import hashlib
+import subprocess
+import sys
+from collections import Counter
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[3]
+INVENTORY = ROOT / "reports/polyproof/coq-d2-dual-admitted-inventory.tsv.gz"
+CHECKER = ROOT / "reports/polyproof/coq-input-store.recipe"
+
+
+def require(condition, message):
+    if not condition:
+        raise SystemExit(f"D2 receipt {message}")
+
+
+def indexed(path, q=None):
+    if q is not None:
+        require(hashlib.sha256(path.read_bytes()).hexdigest() == q, f"digest differs for {path.name}")
+    open_table = gzip.open if path.suffix == ".gz" else open
+    with open_table(path, "rt", newline="") as handle:
+        reader = csv.DictReader(handle, delimiter="\t", quoting=csv.QUOTE_NONE)
+        entries = {}
+        for row in reader:
+            require(None not in row and None not in row.values(), f"malformed {path.name} row")
+            key = (row["module"], row["row"])
+            require(key not in entries, f"duplicate {key}")
+            entries[key] = row
+        return entries
+
+
+def fields(row, keys):
+    return tuple(row[key] for key in keys.split())
+
+
+def main(args):
+    if len(args) != 1:
+        raise SystemExit("usage: python3 verify.recipe NEW_OUTPUT_DIR")
+    out = Path(args[0])
+    out.mkdir()
+    with (HERE / "objects.tsv").open(newline="") as handle:
+        for row in csv.DictReader(handle, delimiter="\t"):
+            subprocess.run(["sh", CHECKER, "object", row["q"], out / row["path"]], check=True)
+    inventory = indexed(INVENTORY, "58bff805764de9c55eeecdb92629179b9a987a06995bb83200b67d0a0a66c6f7")
+    joined = indexed(out / "joined.tsv.gz",
+                     "4322d3496f7b252eff421b367a7a626a2cdc971e698b6e50ee6a637ba3abe49c")
+    require(inventory.keys() == joined.keys() and len(joined) == 67303, "denominator differs")
+    identity = "declaration declaration_q target target_q"
+    for key, entry in inventory.items():
+        require(fields(entry, identity) == fields(joined[key], identity), f"source or target differs {key}")
+        require(entry["axioms"] == joined[key]["inv_axioms"], f"inventory axioms differ {key}")
+
+    origins = {"census": "e3census", "complement": "d2complement"}
+    expected_counts = {"census": 7609, "complement": 11277}
+    observed = Counter()
+    with (HERE / "kernels.tsv").open(newline="") as handle:
+        for kernel in csv.DictReader(handle, delimiter="\t"):
+            group = kernel["group"]
+            require(group in origins and group not in observed, f"unknown or duplicate group {group}")
+            checked = indexed(out / group / "roots.tsv", kernel["roots_sha256"])
+            expected = {key: row for key, row in joined.items()
+                        if row["source"] == origins[group] and row["status"] == "usable"}
+            require(checked.keys() == expected.keys() and len(checked) == expected_counts[group],
+                    f"{group}: transfer inventory differs")
+            require(kernel["transfer_rows"] == str(len(checked)) and
+                    kernel["con_leche_rc"] == kernel["lean4lean_rc"] == "0",
+                    f"{group}: kernel verdict differs")
+            for key, root in checked.items():
+                entry = expected[key]
+                require(fields(root, "target source_q target_q statement_q") ==
+                        fields(entry, "target declaration_q target_q statement_q"), f"root differs {key}")
+                require(root["axioms"] in {"[]", "[propext]", "[Quot.sound]", "[propext, Quot.sound]",
+                                          "[propext, Classical.choice, Quot.sound]"}, f"root axioms {key}")
+            observed[group] = len(checked)
+    require(observed == expected_counts, "missing kernel group")
+
+    classes = Counter(row["disposition"].split(":")[1] for row in joined.values())
+    expected_classes = {"usable": 18886, "dependent": 34828, "no_type": 12779, "no_rule": 796,
+                        "not_bitotal": 14}
+    require(classes == expected_classes, f"classes differ {classes}")
+    for row in joined.values():
+        expected = "covered:usable" if row["status"] == "usable" else row["status"].replace("refuse:", "excluded:", 1)
+        require(row["disposition"] == expected, f"disposition differs for {row['target']}")
+    print("D2_JOIN rows=67303 classified=67303 covered=18886 dual=18886 residual=48417")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

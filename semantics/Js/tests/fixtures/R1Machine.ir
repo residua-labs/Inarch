@@ -1,0 +1,31 @@
+// provenance: esmeta@e7f40a8742725884f3bdb31ad17bd70efedfa71f via producer
+@main def main() = {
+  call ordered = clo<"difference">(19, 7)
+  @machineResult = ordered
+  print @machineResult
+  print (>> 4 4294967297)
+  if (== (sizeof (list [1])) 1) {
+    print (list [2])
+  } else {
+    print "unreachable"
+  }
+  call k = clo<"capture">()
+  call ignored = k(41, 909)
+  print k
+  return k
+}
+
+def <CLO>: difference(x: Math, y: Math) = {
+  return (- x y)
+}
+
+def <CLO>: capture() = {
+  let x = 37
+  %0 = 99
+  return cont<"resume">
+}
+
+def <CONT>: resume(x: Math) = {
+  print (exists %0)
+  return x
+}

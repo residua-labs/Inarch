@@ -1,0 +1,6 @@
+control	status	diagnostic
+HolLight.E1Control.le_lt	kernel_refused	declTypeMismatch
+HolLight.E1Control.div_zero	kernel_refused	declTypeMismatch
+HolLight.E1Control.swapped_sub	kernel_refused	declTypeMismatch
+HolLight.E1Control.capture	kernel_refused	declTypeMismatch
+ADD_SYM_moved_to_ADD_ASSOC	name_refused	refuse:statement_q_mismatch:name=ADD_SYM:rid=78067:expected=a02cb1dd2c9d4f8a33f956cd64ea512a9cf2b894c619681f1dd84be8e691b09a:got=b4e28313e7419e9c5d56a25a3ef9af17f14121b10e56a4f7bede3c5de6d30f5c

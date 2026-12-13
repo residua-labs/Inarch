@@ -1,0 +1,7 @@
+control	target	result	detail
+swapped_body	Coq.matita_basics_logic.proj2	refused_by_both	con_leche_rc=1 lean4lean_rc=1
+changed_statement	Coq.matita_basics_logic.proj2	refused_by_both	con_leche_rc=1 lean4lean_rc=1
+wrong_universe_actual	Coq.matita_basics_logic.R1	refused_by_both	con_leche_rc=1 lean4lean_rc=1
+fix_non_subterm	Coq.matita_arithmetics_nat.plus	refused_by_translator	fix_non_subterm: fix_non_subterm: target structural recursor has no recursive premise at m
+exchanged_branches	Coq.matita_arithmetics_nat.nat_ind	refused_by_translator	fix_non_subterm: fix_non_subterm: target structural recursor has no recursive premise at x_366
+positivity	Coq.matita_arithmetics_nat.S	refused_by_kernel	kernel: non-positive occurrence in constructor argument

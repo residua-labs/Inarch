@@ -1,0 +1,7 @@
+artifact	records	sha256	job
+native/module-checks.tsv	23	3ea5777a144fafa951b060500659a836164ef8500c21befb9101db8834ad62df	graft-replay-dedukti-20261211-073923-15278
+lambdapi/exports.tsv	8	005f498ac841c98719162fe9bb9405a47ae8b56250ddcd052926c76b303c62ee	graft-replay-dedukti-20261211-073923-15278
+tstp/exports.tsv	2	220b809e39024b3f54b396350b37fdbf5e3ee0c74b23d4fbad95d6ae30408bd7	graft-replay-dedukti-20261211-073923-15278
+census/receipts/reproduced.tsv	30	d2f1aa190119c4bb204c0145c0b0bb09538cba42881f245b229c6baced99d878	graft-replay-dedukti-20261211-073923-15278
+classes/reproduced.tsv	4	9bccac143b0334f9dd74d08de81f7af4dba9582614c1070a66d2d22c20e17a81	graft-replay-dedukti-20261211-073923-15278
+hol-bridges/reproduced.tsv	2	c68df7266c88e8f79cf599f62b38475a976df05f541b8d27440f8f81f87b6306	graft-replay-dedukti-20261211-073923-15278

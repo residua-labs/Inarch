@@ -1,0 +1,63 @@
+#!/bin/bash
+# Replay the pinned HOL Light export, its two kernels, and the statement-cut join.
+set -euo pipefail
+export LC_ALL=C
+
+if [ "$#" -ne 2 ]; then
+  printf 'usage: bash reproduce-hol-light.recipe ARCHIVE_DIR NEW_OUTPUT_DIR\n' >&2
+  exit 2
+fi
+recipes=$(dirname "$(realpath "$0")")
+repo=$(realpath "$recipes/../../..")
+archives=$(realpath "$1")
+mkdir "$2"
+out=$(realpath "$2")
+cd "$repo"
+
+export OPAMROOT="$out/opam"
+unset OPAMSWITCH OPAM_SWITCH_PREFIX
+run() {
+  name=$1
+  shift
+  printf 'HOL_REPRODUCTION phase=%s\n' "$name"
+  "$@" 2>&1 | tee "$out/$name.log"
+}
+
+(cd "$archives" && sha256sum -c "$recipes/whole-hol-binaries.sha256")
+mkdir "$out/kernels"
+for checker in con-leche run-ndjson-436; do
+  gzip -dc "$archives/kernels/$checker.gz" > "$out/kernels/$checker"
+  chmod +x "$out/kernels/$checker"
+done
+
+run opam-init opam init --bare --no-setup --disable-sandboxing -y
+run ocaml opam switch create replay --packages=ocaml-base-compiler.4.14.2 -y --jobs=4
+run packages opam install --switch=replay -y --assume-depexts --jobs=4 \
+  ocamlfind.1.9.8 camlp5.8.03.06 camlp-streams.5.0.1 zarith.1.14
+opam list --switch=replay --installed --columns=name,version > "$out/ocaml-versions.txt"
+
+source_dump="$out/source"
+index="$out/index"
+run export opam exec --switch=replay -- sh "$recipes/reproduce-whole-hol.recipe" "$archives" "$source_dump"
+run index python3 "$recipes/index-hol-batch.recipe" "$source_dump/parts" \
+  "$source_dump/dedukti-parts.tsv" "$repo/reports/polyproof/batch/REPORT-BATCH-1.md" \
+  "$repo/semantics/Rsx/FromDedukti/batch/PassA.lean" "$index"
+(cd "$index" && sha256sum -c "$recipes/whole-hol-index.sha256")
+
+driver="$recipes/replay-hol-batch.recipe"
+premises="$out/premises"
+run pass-a sh "$driver" prepare "$source_dump" "$index" "$archives/native" "$premises" 4
+check() {
+  run "check-$1-$2" sh "$driver" check "$source_dump" "$index" "$archives/native" \
+    "$archives/prefix-ordered.ndjson" "$out/kernels" "$premises" "$out/checks-$1-$2" "$1" "$2" "$3"
+}
+check 1 2 2
+check 3 117 4
+check 118 119 1
+check 120 128 4
+
+run join sh "$driver" join "$archives/native" "$index" "$out/join" "$out"/checks-*
+mkdir "$out/receipts"
+cp "$source_dump/dedukti-parts.tsv" "$out/receipts/"
+cp "$out/join/reproduced.tsv" "$out/receipts/"
+(cd "$out/join" && sha256sum join.tsv) > "$out/receipts/join.sha256"

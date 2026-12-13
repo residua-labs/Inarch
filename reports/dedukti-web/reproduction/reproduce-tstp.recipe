@@ -1,0 +1,97 @@
+#!/bin/sh
+set -eu
+export LC_ALL=C
+if [ "$#" -lt 3 ]; then
+  printf 'usage: sh reproduce-tstp.recipe ARCHIVE_DIR FRESH_D20_MODULES NEW_OUTPUT [LIBRARY_ID ...]\n' >&2
+  exit 2
+fi
+recipe_dir=$(dirname "$(realpath "$0")")
+archive=$(realpath "$1")
+shared=$(realpath "$2")
+mkdir "$3"
+out=$(realpath "$3")
+shift 3
+[ "$#" -gt 0 ] || set -- D23_gdv_tstp D24_ekstrakto_trace
+(cd "$archive" && sha256sum -c "$recipe_dir/tstp-archives.sha256")
+mkdir "$out/modules" "$out/source" "$out/logs"
+
+unpack() {
+  mkdir -p "$2"
+  tar -xzf "$archive/$1.tar.gz" --strip-components=1 -C "$2"
+}
+
+produce_gdv() (
+  unpack gdv "$work/gdv"
+  unpack JJParser "$work/JJParser"
+  unpack zenon_modulo "$work/zenon"
+  make -j2 -C "$work/gdv" GDV TPTP_HOME="$work/gdv"
+  cp "$work/zenon/dk/zenon.dk" "$modules/"
+  for problem in CNF001-1 GEO173+2 SKM001+1 SYN001+1 SYN055+1 SYN377+1 SYN960+1 TUT001+1 UNS001+1; do
+    fixture="$work/gdv/TestFiles/TestsForLambdaPi/$problem"
+    cd "$fixture"
+    set -- "$fixture/"*---*.s
+    test "$#" -eq 1
+    derivation=$1
+    timeout 20 "$work/gdv/GDV" -s -D "$problem" -k "$fixture" -t 0 -d -f -p "$fixture/$problem.p" "$derivation"
+    suffix=$(printf '%s' "$problem" | tr '+-' '__')
+    cp "$fixture/${derivation##*/}.gdv/Signature.dk" "$modules/gdv_$suffix.dk"
+  done
+)
+
+produce_ekstrakto() (
+  lp=$(command -v lambdapi)
+  printf '%s  %s\n' 5763e0cab2e6a09f7a87e151ccb517c0cac6cd059c492078550fc772934e6f9e "$lp" | sha256sum -c
+  unpack ekstrakto "$work/ekstrakto"
+  unpack lambdapi-stdlib-1.2.0 "$work/Stdlib"
+  unpack lambdapi_logics "$work/Logic"
+  unpack why3-1.5.1 "$work/why3"
+  rm "$work/Stdlib/lambdapi.pkg" "$work/Logic/Zenon/lambdapi.pkg"
+  export WHY3DATA="$work/why3/share" WHY3LOADPATH="$work/why3/stdlib"
+  (
+    cd "$work/ekstrakto/src"
+    sed -i 's/Pervasives\./Stdlib./g; s/String\.lowercase\([^_]\)/String.lowercase_ascii\1/g; s/Char\.lowercase\([^_]\)/Char.lowercase_ascii\1/g' *.ml *.mli *.mll *.mly
+    ocamllex lextstp.mll
+    ocamlyacc parsetstp.mly
+    sources=$(ocamldep -sort *.mli *.ml)
+    objects=
+    for source in $sources; do
+      ocamlopt -O2 -I +str -c "$source"
+      case "$source" in *.ml) objects="$objects ${source%.ml}.cmx";; esac
+    done
+    ocamlopt -O2 -I +str str.cmxa $objects -o "$work/spliter"
+  )
+  cd "$work"
+  cp ekstrakto/examples/trace.p .
+  ./spliter trace.p
+  cd trace
+  rm lambdapi.pkg
+  # The original trace takes these three declarations as external premises.
+  (cd lemmas && sha256sum -c "$recipe_dir/ekstrakto-obligations.sha256")
+  (cd "$recipe_dir/ekstrakto-premises" && sha256sum -c "$recipe_dir/ekstrakto-premises.sha256")
+  cp "$recipe_dir/ekstrakto-premises/"*.lp lemmas/
+  for source in trace.lp lemmas/*.lp proof_trace.lp; do
+    module=$(printf '%s' "${source%.lp}" | tr / _)
+    "$lp" export -v 0 -w --no-colors -o dk --lib-root "$work" "$source" >"$modules/trace_$module.dk"
+  done
+  cp "$shared/"*.dk "$modules/"
+)
+
+printf 'library_id\tmodules_equal\tmodules_expected\n' >"$out/exports.tsv"
+for library do
+  work="$out/source/$library"
+  modules="$out/modules/$library"
+  mkdir "$work" "$modules"
+  case "$library" in
+    D23_gdv_tstp) producer=produce_gdv ;;
+    D24_ekstrakto_trace) producer=produce_ekstrakto ;;
+    *) printf 'unknown TSTP attachment %s\n' "$library" >&2; exit 2 ;;
+  esac
+  "$producer" >"$out/logs/$library.log" 2>&1
+  awk -F '\t' -v id="$library" '$1 == id {print $3 "  " $2}' "$recipe_dir/modules.tsv" >"$work/expected.sha256"
+  (cd "$modules" && sha256sum -- *.dk) >"$work/actual.sha256"
+  sort -k2 "$work/expected.sha256" >"$work/sorted.sha256"
+  cmp "$work/sorted.sha256" "$work/actual.sha256"
+  count=$(wc -l <"$work/actual.sha256" | tr -d ' ')
+  printf '%s\t%s\t%s\n' "$library" "$count" "$count" >>"$out/exports.tsv"
+done
+cat "$out/exports.tsv"

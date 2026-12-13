@@ -1,0 +1,11 @@
+// provenance: esmeta@e7f40a8742725884f3bdb31ad17bd70efedfa71f via producer
+@main def main() = {
+  call props = clo<"HostGetImportMetaProperties">((record [ModuleRecord]))
+  print (sizeof props)
+}
+
+def HostGetImportMetaProperties(
+  moduleRecord: Record[ModuleRecord],
+): List[Record[{ Key: Record[Symbol] | String, Value: ESValue }]] = {
+  return (list [])
+}

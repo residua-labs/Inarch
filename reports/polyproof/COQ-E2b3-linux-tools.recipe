@@ -1,0 +1,96 @@
+#!/bin/sh
+# Build wy linux coq-stdlib, run-ndjson-436, and con-leche from committed source.
+# The checker gzip pins eddc426e… and dfb91e30… are not in this tree. The
+# archive here is the extracted Lean4Lean@23fd0341e823 and batteries trees,
+# lakefile already rewritten to the path dependency plus run-ndjson-436.
+# con-leche is leanprover/con-leche@cd2eceab2e9b10404c663b468639c8aa99d0d1f2
+# with an empty package list. This recipe does not fetch or install.
+set -eu
+export LC_ALL=C ELAN_TOOLCHAIN=leanprover/lean4:v4.36.0
+
+checker=${1:?pass the checker source archive}
+conleche=${2:?pass the con-leche source archive}
+out=${3:?pass an output directory}
+l4l_name=lean4lean-23fd0341e823a332ce5df21a1897c8afcbf34471
+bat_name=batteries-b4b25a3886a16daacaf6615c2eea7170a6e8f458
+pin=cd2eceab2e9b10404c663b468639c8aa99d0d1f2
+runner_q=${4:-9c1ed867110ca773f6a3f13ae39d954a3a7767e866a610fa6edb2427d8726fc6}
+lean_q=db7f559d05795e7af52e42bc966c90240a39dcb9712161c54c97afa546e20c00
+
+test "$(sha256sum < "$(lean --print-prefix)/bin/lean" | cut -d ' ' -f 1)" = "$lean_q"
+lean --version
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/coq-e2b3-linux-tools.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+
+input_store_file() {
+  isf_path=$1
+  if test -f "$isf_path"; then
+    printf '%s\n' "$isf_path"
+    return 0
+  fi
+  case $isf_path in
+    input/*) ;;
+    *) printf 'input_store_path_refused path=%s\n' "$isf_path" >&2; exit 1 ;;
+  esac
+  isf_dest=$work/input/$isf_path
+  sh reports/polyproof/coq-input-store.recipe file "$isf_path" "$isf_dest"
+  printf '%s\n' "$isf_dest"
+}
+
+checker=$(input_store_file "$checker")
+conleche=$(input_store_file "$conleche")
+
+unpack() {
+  zstd -d -c -- "$1" | tar -xf - -C "$2"
+}
+
+mkdir -p "$work/checker" "$work/con-leche"
+unpack "$checker" "$work/checker"
+l4l=$work/checker/$l4l_name
+bat=$work/checker/$bat_name
+test -f "$l4l/lakefile.toml"
+test -f "$bat/lakefile.toml"
+if grep -nE '^git = |^url = ' "$l4l/lakefile.toml" "$bat/lakefile.toml"; then
+  printf '%s\n' 'checker lakefile would fetch' >&2
+  exit 1
+fi
+grep -F "path = \"../$bat_name\"" "$l4l/lakefile.toml" >/dev/null
+grep -F 'name = "run-ndjson-436"' "$l4l/lakefile.toml" >/dev/null
+test "$(sha256sum < "$l4l/RunNdjson436.lean" | cut -d ' ' -f 1)" = "$runner_q"
+rm -f "$l4l/lake-manifest.json" "$bat/lake-manifest.json"
+printf '%s\n' 'supportInterpreter = true' >> "$l4l/lakefile.toml"
+grep -F 'supportInterpreter = true' "$l4l/lakefile.toml" >/dev/null
+(cd "$l4l" && lake build Lean4Lean.Replay run-ndjson-436)
+
+unpack "$conleche" "$work/con-leche"
+test "$(tr -d '\n' < "$work/con-leche/PIN")" = "$pin"
+test "$(tr -d '\n' < "$work/con-leche/lean-toolchain")" = "leanprover/lean4:v4.36.0"
+if grep -nE '^require[[:space:]]' "$work/con-leche/lakefile.lean"; then
+  printf '%s\n' 'con-leche lakefile has a require' >&2
+  exit 1
+fi
+rm -f "$work/con-leche/lake-manifest.json"
+awk '
+  /lean_exe «con-leche» where/ { hit = 1 }
+  hit && !done && /root := `Main/ {
+    print
+    print "  supportInterpreter := true"
+    done = 1
+    next
+  }
+  { print }
+' "$work/con-leche/lakefile.lean" > "$work/con-leche/lakefile.lean.new"
+mv "$work/con-leche/lakefile.lean.new" "$work/con-leche/lakefile.lean"
+grep -F 'supportInterpreter := true' "$work/con-leche/lakefile.lean" >/dev/null
+(cd "$work/con-leche" && lake build con-leche)
+
+sh reports/polyproof/COQ-E2b3-build.recipe "$work/build" stdlib
+
+mkdir -p "$out"
+cp "$work/build/coq-stdlib" "$out/coq-stdlib"
+cp "$l4l/.lake/build/bin/run-ndjson-436" "$out/run-ndjson-436"
+cp "$work/con-leche/.lake/build/bin/con-leche" "$out/con-leche"
+chmod +x "$out/coq-stdlib" "$out/run-ndjson-436" "$out/con-leche"
+(cd "$out" && sha256sum coq-stdlib run-ndjson-436 con-leche > sha256)
+cat "$out/sha256"

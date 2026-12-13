@@ -1,0 +1,739 @@
+#!/bin/sh
+# Run in the Lean image after building the engine in lean-list.recipe.
+set -eu
+
+out=${POLYPROOF_OUT:-out/polyproof}
+src=semantics/Rsx/FromDedukti
+nf=lean/nf-compose
+
+write_substitution_calculus() {
+  printf 'import Core\n\nnamespace Rsx.FromDedukti\n\n'
+  git show 903e396355e036c1680f438615e10c078630cf66:semantics/Rsx/Lower.rsd |
+    sed -n -e '5424,5465p' -e '7294,7302p' -e '7306,7365p' -e '7420,7423p' -e '7513,7688p'
+  printf '\nend Rsx.FromDedukti\n'
+}
+
+write_level_transport() {
+  level_source=semantics/Rsx/Transport/source/rcic/RcicTypedLevels.rsd
+  level_hash=$(sha256sum "$level_source")
+  test "${level_hash%% *}" = d8be788828cf8a79dfd613ab6a88630c7d77d2fd58c4d3df6ab01ce29bb32796 || return 1
+  printf '%s\n' 'import CoreWeakening' '-- Universe instantiation for the frozen Core.rsd judgments.'
+  sed -n '7,111p' "$level_source"
+  cat <<'EOF'
+/-- The constructor type is scoped at the recursor's universe arity. -/
+def IotaWitnessLevels (E : ResolvedEnv) : Prop :=
+  ∀ (w : IotaWitness E), exprLevelsBounded w.ls.length w.ctorMember.mtype = true
+EOF
+  # Frozen Core's RecKind has plain and directRec cases.
+  sed -n -e '124,348p' -e '354,650p' "$level_source" |
+    sed -e 's/IotaLevelsT/IotaWitnessLevels/g' -e 's/hIL\.2 w/hIL w/g'
+  sed -n '754,779p' "$level_source"
+  printf '\nend Rsx\n'
+}
+
+build_recursive_composition() {
+  mkdir -p "$out/NfCompose"
+  lean -M2048 --root="$nf/pinned" -o "$out/MSTNecessityExecModelMWE.olean" "$nf/pinned/MSTNecessityExecModelMWE.lean"
+  for module in Basic Seq Hop Sum Prod HopCompose Rec; do
+    lean -M2048 --root="$nf" -o "$out/NfCompose/$module.olean" "$nf/NfCompose/$module.lean"
+  done
+}
+
+if [ "${1:-}" = --hol-source-evidence ]; then
+  theory=${2:?pass the pinned theory_hol.dk}
+  stamp=3a3112cc3f3413e1638002bfcff5c2f88453d0d48171aaeb0ec16f355e615713
+  test "$(sha256sum "$theory" | cut -d ' ' -f 1)" = "$stamp"
+  mkdir -p "$out"
+  export LEAN_PATH="$out"
+  lean -M2048 --root="$nf/pinned" -o "$out/MSTNecessityExecModelMWE.olean" "$nf/pinned/MSTNecessityExecModelMWE.lean"
+  axioms="$out/hol-source-evidence.axioms"
+  : > "$axioms"
+  for module in Layer Reference Reader Lower LayerLower TheoryProfile ConversionShape KindShape HolRewrites \
+    SourceSubstitution HolParallel SourceTyping HolSourceGrade HolSourceGradeTyping SourceTypingTransport SourceReduction; do
+    lean -M2048 --root="$src" -o "$out/$module.olean" "$src/$module.lean" >> "$axioms" ||
+      { rc=$?; cat "$axioms"; exit "$rc"; }
+  done
+  for proof in Exact.betaInputs Exact.rewriteInputs Exact.rewriteResultType Exact.gradeOfConv signatureGrades_of_check \
+    Exact.typingGrade Exact.gradeClassOfTyping signatureClosed_of_check Exact.weakenTyping \
+    Exact.replaceTypingAssumption Exact.instantiateTyping Exact.betaContractum; do
+    grep -Fx "'Rsx.FromDedukti.HolRewrites.$proof' depends on axioms: [propext, Quot.sound]" "$axioms"
+  done
+  for proof in signatureSorted_of_check checkRewriteKinding Exact.typingRegularity Exact.instantiateRulePair \
+    RewriteKinding.contractum Exact.subjectReduction; do
+    grep -F "'Rsx.FromDedukti.HolRewrites.$proof'" "$axioms" |
+      grep -E 'does not depend on any axioms$|depends on axioms: \[(propext(, Quot\.sound)?|Quot\.sound)\]$'
+  done
+  lean -M2048 --run -- proofs/polyproof/DeduktiHolRewriteShapes.lean "$theory" > "$out/hol-source-shapes.log" ||
+    { rc=$?; cat "$out/hol-source-shapes.log"; exit "$rc"; }
+  cat "$out/hol-source-shapes.log"
+  grep -Fx 'dedukti_hol_signature_grades=33/33' "$out/hol-source-shapes.log"
+  grep -Fx 'dedukti_hol_signature_closed=33/33 dedukti_hol_open_signature_mutants=1/1' "$out/hol-source-shapes.log"
+  grep -Fx 'dedukti_hol_rewrite_templates=3 dedukti_hol_source_confluence=1' "$out/hol-source-shapes.log"
+  grep -Fx 'dedukti_hol_source_signature_sorted=33/33 dedukti_hol_source_rewrite_kinding=3/3 dedukti_hol_source_subject_reduction=1 dedukti_hol_sorting_mutants=1/1' "$out/hol-source-shapes.log"
+  sha256sum "$axioms" "$out/hol-source-shapes.log" "$src/SourceTyping.lean" \
+    "$src/HolSourceGrade.lean" "$src/HolSourceGradeTyping.lean" "$src/SourceTypingTransport.lean" \
+    "$src/SourceReduction.lean" "$theory"
+  exit 0
+fi
+
+if [ "${1:-}" = --typed-hol-preservation ]; then
+  mkdir -p "$out"
+  export LEAN_PATH="$out"
+  {
+    printf '%s\n' 'import Core'
+    for part in RcicSubstCalc RcicLevelCalc RcicIota RcicCtxMorph RcicWeaken; do
+      cat "semantics/Rsx/Ext/Transport/$part.rsd"
+    done
+    sed '/^import /d' semantics/Rsx/Transport/source/rcic/RcicTypedWeaken.rsd
+    printf '%s\n' '#print axioms Rsx.hasTyTWeaken' '#print axioms Rsx.convTWeaken'
+  } > "$out/CoreWeakening.lean"
+  write_substitution_calculus > "$out/CoreSubstCalc.lean"
+  (
+    cd "$out"
+    hashes=$(sha256sum CoreWeakening.lean CoreSubstCalc.lean)
+    expected=$(cat <<'EOF'
+a0dba30751f13f355d677da3157a1303e3dcd9dbf0ab4ee116ec5c91e67506c7  CoreWeakening.lean
+9cc60bc4f5a26cd0f81cd8fd01a8d8aab60174e65fc7c4de7deff2b2d86d98ca  CoreSubstCalc.lean
+EOF
+    )
+    test "$hashes" = "$expected"
+    printf '%s\n' "$hashes"
+  )
+  lean -M2048 -o "$out/Core.olean" semantics/Rsx/Core.rsd
+  for module in CoreWeakening CoreSubstCalc; do
+    lean -M2048 -s131072 --root="$out" -o "$out/$module.olean" "$out/$module.lean"
+  done
+  write_level_transport > "$out/CoreLevels.lean"
+  lean -M2048 -s131072 --root="$out" -o "$out/CoreLevels.olean" "$out/CoreLevels.lean"
+  build_recursive_composition
+  axioms="$out/hol-preservation.axioms"
+  : > "$axioms"
+  for module in Layer Reader Lower LayerLower Reference TheoryProfile ConversionShape KindShape HolRewrites Preservation IotaSubstitution \
+    CoreSubstitution HolRuleInstances KindInterpretation RuleTransport KindConversion ContextualSteps \
+    ContextReplacement CoreContextTyping CoreLevelCongruence CoreMemberLevels CoreRegularity \
+    CoreTyConvChain TypedBeta CoreTypeUniqueness HolRootReplay SourceSubstitution SourceLocalization HolParallel SourceTyping \
+    HolSourceGrade HolSourceGradeTyping SourceTypingTransport SourceReduction \
+    HolRankedConversion HolRankedTyping HolSignatureTyping HolPreservation AnnotatedReduction AnnotatedTyping \
+    HolElNormalization HolCodeTyping HolObjectTypes HolObjectTyping HolObjectSubstitution \
+    HolObjectBeta HolObjectSteps HolProofTypes HolProofRoots HolProofSteps HolProofTyping \
+    HolShape HolImage HolTheoryProfile HolSample; do
+    lean -M2048 --root="$src" -o "$out/$module.olean" "$src/$module.lean" >> "$axioms" ||
+      { rc=$?; cat "$axioms"; exit "$rc"; }
+  done
+  cat "$axioms"
+  for proof in parameterTypingInContext coreConstAppTypeUniqueness coreTypeUniqueness coreSortCoherence coreProductCompatibility \
+    substituteAssumptionBelow HolRewrites.RankedSpine.sorted HolRewrites.RankedSpine.weaken \
+    HolRewrites.RankedSpine.instantiate HolRewrites.RankedSpine.retargetKind HolRewrites.RuleWitness.rankedRight \
+    HolRewrites.Exact.rankedProductPath HolRewrites.Exact.rankedProductCast HolRewrites.RankedProductCast.beta \
+    HolRewrites.Exact.rankedProductConversion HolRewrites.Exact.betaWithProductConversion \
+    HolRewrites.RankedSourceRedex.piDomain HolRewrites.RankedSourceRedex.piBody \
+    HolRewrites.RankedDerivationRedex.piDomain HolRewrites.RankedDerivationRedex.piBody \
+    HolRewrites.Exact.rankedBetaWithDomain HolRewrites.Exact.rankedBetaFromPaths \
+    HolRewrites.Exact.sortedApplicationInputs HolRewrites.Exact.rankedSortedApplication \
+    HolRewrites.Exact.ordinaryApplicationInputs HolRewrites.Exact.rankedOrdinaryApplication \
+    HolRewrites.Exact.noSortedLambda HolRewrites.rankedLambda \
+    HolRewrites.Exact.forwardRankedPath HolRewrites.Exact.rankedConversionFromPaths \
+    HolRewrites.Exact.forwardRankedSource HolRewrites.Exact.rankedConversion HolRewrites.Exact.castRankedTyping \
+    betaReplay betaParallelAtBinder betaParallelFromDomainJoin AnnotatedTerm.replayBeta \
+    AnnotatedTerm.TypedParallel.eraseStep \
+    HolRewrites.normalizeEl \
+    HolRewrites.Exact.objectConversion_iff \
+    HolRewrites.CodeTyping.target HolRewrites.AlignedRewrite.elCodeForward HolRewrites.ElTyping.target \
+    HolRewrites.ElPath.replay HolRewrites.ElPath.substitute HolRewrites.ElTyping.convert \
+    HolRewrites.ElTyping.instantiate HolRewrites.ObjectShape.fromSource HolRewrites.SimpleObject.target \
+    HolRewrites.SimpleObject.instantiate HolRewrites.ObjectAt.target \
+    HolRewrites.SimpleObject.beta HolRewrites.SimpleObject.betaReplay \
+    HolRewrites.SimpleObject.step HolRewrites.ObjectAt.path \
+    HolRewrites.ProofType.target HolRewrites.ProofType.replaceProofDomain HolRewrites.ProofType.replaceObjectDomain \
+    HolRewrites.CheckedPrf.impStep HolRewrites.CheckedPrf.allStep \
+    HolRewrites.ProofType.step HolRewrites.ProofType.path \
+    HolRewrites.ProofType.convert HolRewrites.ProofType.castTerm \
+    HolRewrites.ProofShape.fromSource HolRewrites.ProofShape.target \
+    HolRewrites.HolShape.preserves HolRewrites.preservesLocalizedHol HolRewrites.hopCorrectHolImage \
+    HolRewrites.elQueryModel_typing HolRewrites.elQueryModel_commonReduct HolRewrites.checkedElQueryProfile HolRewrites.replayHolSlice \
+    InterpretationMap.betaFromProducts HolRewrites.RankedTyping.application \
+    HolRewrites.RankedTyping.weaken HolRewrites.RankedDerivation.weaken \
+    HolRewrites.RankedDerivation.substituteBelow HolRewrites.RankedDerivation.instantiate \
+    HolRewrites.RankedDerivation.replaceAssumptionBelow \
+    HolRewrites.RankedTyping.substituteBelow HolRewrites.RankedTyping.instantiate \
+    HolRewrites.RankedTyping.abstraction HolRewrites.RankedTyping.product HolRewrites.RankedTyping.convert \
+    HolRewrites.RankedTyping.convertFromPaths \
+    HolRewrites.RankedChecks.derivation \
+    HolRewrites.RankedChecks.preserves HolRewrites.RankedChecks.hopCorrect HolRewrites.Exact.rankedChecks \
+    HolRewrites.Exact.rankedChecksOfSourceSteps \
+    HolSignatureTyping.CheckedRankedRow.inContext HolSignatureTyping.rankedTypingOfLookup \
+    HolSignatureTyping.checkSignatureData HolRewrites.preservesWithLocalParameter \
+    HolRewrites.Exact.betaForward HolRewrites.Exact.betaSortedInputs HolRewrites.Exact.betaSortedForward \
+    HolRewrites.Exact.rewriteForward HolRewrites.Exact.rewriteApplicationInputs \
+    HolRewrites.AlignedRewrite.forward HolRewrites.AlignedRewrite.forwardFromProductCasts \
+    HolRewrites.RuleWitness.replay HolRewrites.Exact.rootSteps HolRewrites.Exact.mixedChecks \
+    HolRewrites.Exact.preserves HolRewrites.Exact.hopCorrect; do
+    grep -Fx "'Rsx.FromDedukti.$proof' depends on axioms: [propext, Quot.sound]" "$axioms"
+  done
+  for proof in RankedDerivation.source RankedDerivation.applicationParts RankedDerivation.lambdaParts \
+    RankedDerivation.lambdaType RankedDerivation.productParts Code.irreducible checkObjectType_iff inferCodeArity \
+    elQueryModel_hasProfile; do
+    grep -Fx "'Rsx.FromDedukti.HolRewrites.$proof' depends on axioms: [propext]" "$axioms"
+  done
+  grep -Fx "'Rsx.FromDedukti.Layer.Theory.LocalParameter.transfer' depends on axioms: [propext, Quot.sound]" "$axioms"
+  grep -Fx "'Rsx.FromDedukti.AnnotatedTerm.ParallelBeta.erase' depends on axioms: [propext, Quot.sound]" "$axioms"
+  grep -Fx "'Rsx.FromDedukti.HolRewrites.checkPrfModel' does not depend on any axioms" "$axioms"
+  grep -Fx "'Rsx.FromDedukti.HolRewrites.checkHolShape' depends on axioms: [propext, Quot.sound]" "$axioms"
+  sha256sum "$axioms" "$src/CoreSubstitution.lean" "$src/CoreRegularity.lean" "$src/HolRootReplay.lean" \
+    "$src/CoreTypeUniqueness.lean" "$src/HolRankedConversion.lean" "$src/HolRankedTyping.lean" \
+    "$src/HolPreservation.lean" "$src/HolElNormalization.lean" "$src/HolCodeTyping.lean" \
+    "$src/HolObjectTypes.lean" "$src/HolObjectTyping.lean" "$src/HolObjectSubstitution.lean" \
+    "$src/HolObjectBeta.lean" "$src/HolObjectSteps.lean" "$src/HolProofTypes.lean" "$src/HolProofRoots.lean" \
+    "$src/HolProofSteps.lean" "$src/HolProofTyping.lean" "$src/HolShape.lean" "$src/HolImage.lean" \
+    "$src/HolTheoryProfile.lean" "$src/HolSample.lean"
+  exit 0
+fi
+
+theory=${1:?pass the pinned theory_hol.dk}
+engine=${2:?pass the driver directory, or the Lean RSX cache for a pointed replay}
+mode=${3:-}
+proofs=proofs/polyproof
+stamp=3a3112cc3f3413e1638002bfcff5c2f88453d0d48171aaeb0ec16f355e615713
+test "$(sha256sum "$theory" | cut -d ' ' -f 1)" = "$stamp"
+mkdir -p "$out"
+
+emit_pointed() {
+  if [ "${POLYPROOF_PREBUILT:-}" != 1 ]; then
+    LEAN_RSX_CACHE="$engine" sh reports/lean-rsx/recipes/build.recipe run "$@"
+  elif [ "$(uname -s)" = Darwin ]; then
+    unit="$engine/out/lean-rsx"
+    LEAN_PATH="$unit:$engine/oleans:$engine/rsd-cert-build/lib" \
+      lean -M6144 -s131072 --root="$unit" --run "$unit/RsxFromLeanRun.lean" "$@"
+  else
+    "$engine/out/lean-rsx/driver" "$@"
+  fi
+}
+
+replay_pointed() {
+  emit_pointed emit "$1.liexport" 32 "$1.rsx" > "$1.log" ||
+    { rc=$?; tail -n 15 "$1.log"; exit "$rc"; }
+  cmp "$1.rsx" "$1.rsx.re"
+  awk -v root="names=$2" '/^ROW .*stage=EnvWfT .*admitted=true / && $NF == root {print; found++}
+    END {exit found != 1}' "$1.log"
+  grep -E '^ADMIT outcome=accepted table=[0-9]+ refused=0$' "$1.log"
+}
+
+check_shard_input() (
+  cd "$2"
+  manifest=$(sha256sum cone.dk cuts.tsv named.tsv records.tsv)
+  printf '%s\n' "$manifest" | cmp - files.sha256
+  test "$(cut -f1 named.tsv)" = "$1"
+)
+
+shard_export_manifest() {
+  (cd "$2" && sha256sum cone.dk cuts.tsv named.tsv records.tsv files.sha256) &&
+  (cd "$out" && sha256sum "$1.olean" "$1.translation.tsv" "$1.premises.tsv" \
+    "$1.liexport" "$1.wrong-sort.tsv")
+}
+
+replay_shard() (
+  base=$1 id=$2 input=$3
+  replay_pointed "$base" "Polyproof.HolShard.shard$id.dk_lem$id"
+  awk -F '\t' '
+    FILENAME == ARGV[1] { if (expected[$1]++) bad=1; next }
+    FILENAME == ARGV[2] {
+      if (/^ROW .*stage=EnvWfT .*admitted=true /) {
+        n=split($0, words," "); sub(/^names=/,"",words[n]); admitted[words[n]]++
+      }
+      next
+    }
+    $3 ~ /^lem[0-9]+$/ {
+      if ($4 != "candidate" || admitted[$5] != 1) bad=1
+      if ($5 !~ /[.]Statement[.]dk_lem[0-9]+$/) {
+        id=substr($3,4)
+        if (!(id in expected) || seen[id]++) bad=1
+      }
+    }
+    END {
+      for (id in expected) if (seen[id] != 1) bad=1
+      if (bad) print "hol_shard_record_extent" > "/dev/stderr"
+      exit bad
+    }' "$input/records.tsv" "$base.log" "$base.translation.tsv"
+  printf 'HOL_SHARD root=%s records=%s premises=%s verdict=relative\n' \
+    "$id" "$(wc -l < "$input/records.tsv" | tr -d ' ')" "$(wc -l < "$input/cuts.tsv" | tr -d ' ')"
+  sha256sum "$base.premises.tsv" "$input/files.sha256" "$base.translation.tsv" \
+    "$base.liexport" "$base.rsx" "$base.log" "$base.wrong-sort.tsv"
+)
+
+# Resume a completed export without loading the source translator or exporter.
+if [ "$mode" = --pointed-shard-replay ]; then
+  id=${4:?pass the proof record id}
+  input=${5:?pass the source shard directory}
+  case "$id" in *[!0-9]*|0[0-9]*) exit 2;; esac
+  module="HolPointedShard$id"
+  check_shard_input "$id" "$input"
+  if ! manifest=$(shard_export_manifest "$module" "$input") ||
+      ! printf '%s\n' "$manifest" | cmp - "$out/$module.export.sha256"; then
+    printf 'hol_shard_export_mismatch %s\n' "$id" >&2
+    exit 1
+  fi
+  replay_shard "$out/$module" "$id" "$input"
+  exit 0
+fi
+
+export LEAN_PATH="$out"
+for m in Layer Reader Lower LayerLower HolSourceSignature; do
+  lean -M2048 -R "$src" -o "$out/$m.olean" "$src/$m.lean"
+done
+lean -M2048 -o "$out/HolPrimitives.olean" "$proofs/HolPrimitives.lean"
+
+case "$mode" in
+--pointed-rule-squares|--pointed-interpretation|--pointed-signature|--pointed-theorem|--pointed-shard|--pointed-shard-export|--pointed-join)
+  lean -M2048 -o "$out/HolFoundation.olean" "$proofs/HolFoundation.lean"
+  lean -M2048 -o "$out/HolInhabited.olean" "$proofs/HolInhabited.lean"
+  lean -M2048 --run -- "$src/HolLight.lean" --inhabited-theory "$theory" "$out/HolPointedTheory.lean"
+  lean -M2048 -o "$out/HolPointedTheory.olean" "$out/HolPointedTheory.lean"
+  if [ "$mode" = --pointed-signature ] || [ "$mode" = --pointed-interpretation ]; then
+    base="$out/HolSignature"
+    lean -M2048 --run -- "$src/HolLight.lean" --inhabited-signature "$theory" "$base.lean"
+    lean -M2048 -o "$base.olean" "$base.lean"
+    awk '/^def dk/ {print "Polyproof.HolSignature." $2}' "$base.lean" > "$base.names"
+    test "$(wc -l < "$base.names" | tr -d ' ')" = 33
+    if [ "$mode" = --pointed-signature ]; then
+      lean -M2048 -s131072 --run -- proofs/rsd-proofs/LiexportMain.rsd --module HolSignature \
+        --prefix Polyproof.HolSignature > "$base.liexport"
+      emit_pointed emit "$base.liexport" 128 "$base.rsx" > "$base.log" ||
+        { rc=$?; tail -n 15 "$base.log"; exit "$rc"; }
+      cmp "$base.rsx" "$base.rsx.re"
+      awk 'FNR == NR {expected[$0]++; next}
+        /^ROW .*stage=EnvWfT .*admitted=true / {sub(/^names=/, "", $NF); admitted[$NF]++}
+        END {
+          for (name in expected) {
+            if (expected[name] == 1 && admitted[name] == 1) checked++
+            else print "HOL_SIGNATURE_REFUSED " name
+          }
+          printf "HOL_SIGNATURE admitted=%d/33\n", checked
+          exit checked != 33
+        }' "$base.names" "$base.log"
+      grep -E '^ADMIT outcome=accepted table=[0-9]+ refused=0$' "$base.log"
+      sha256sum "$base.lean" "$base.names" "$base.liexport" "$base.rsx" "$base.log"
+      exit 0
+    fi
+  fi
+  if [ "$mode" = --pointed-join ]; then
+    id=${4:?pass the root record ID followed by its shard receipt directories}
+    case "$id" in *[!0-9]*|0[0-9]*) exit 2;; esac
+    shift 4
+    test "$#" -gt 0
+    receipts=$#
+    for receipt do
+      (cd "$receipt" && sha256sum -c files.sha256)
+      awk -F '\t' '$2 == "relative" && $3 == "EnvWfT" {found++}
+        END {exit NR != 1 || found != 1}' "$receipt/result.tsv"
+      LEAN_PATH="$LEAN_PATH:$receipt"
+      set -- "$@" "$receipt/premises.tsv"
+    done
+    shift "$receipts"
+    base="$out/HolJoined$id"
+    root="Polyproof.HolJoined.dk_lem$id"
+    lean -M4096 -s131072 --run -- "$src/HolLight.lean" --join-shards "$base.olean" "$id" "$@"
+    lean -M4096 -s131072 --run -- proofs/rsd-proofs/LiexportMain.rsd --module "HolJoined$id" "$root" > "$base.liexport"
+    replay_pointed "$base" "$root"
+    sha256sum "$@" "$base.liexport" "$base.rsx" "$base.log"
+    exit 0
+  fi
+  if [ "$mode" != --pointed-rule-squares ] && [ "$mode" != --pointed-interpretation ]; then
+    id=${4:?pass the proof record id followed by its dependency cone}
+    input=${5:?pass the Dedukti dependency cone}
+    case "$id" in
+      *[!0-9]*) exit 2 ;;
+    esac
+    module="HolPointedTheorem$id"
+    root="Polyproof.HolPointed.dk_lem$id"
+    if [ "$mode" = --pointed-shard ] || [ "$mode" = --pointed-shard-export ]; then
+      check_shard_input "$id" "$input"
+      module="HolPointedShard$id"
+      root="Polyproof.HolShard.shard$id.dk_lem$id"
+      base="$out/$module"
+      if [ "$mode" = --pointed-shard-export ]; then rm -f "$base.export.sha256"; fi
+      lean -M4096 -s131072 --run -- "$src/HolLight.lean" \
+        --partition-shard "$base.olean" "$base.translation.tsv" "$id" "$input/cuts.tsv" "$input/cone.dk"
+      prefix="Polyproof.HolShard.shard$id"
+      set -- --prefix "$prefix"
+    else
+      base="$out/$module"
+      lean -M4096 -s131072 --run -- "$src/HolLight.lean" \
+        --partition "$base.olean" "$base.translation.tsv" --inhabited "$input"
+      set -- "$root"
+    fi
+    awk -F '\t' -v name="lem$id" -v root="$root" '$3 == name {
+      print; if ($4 == "candidate" && $5 == root) found++
+    } END {exit found != 1}' \
+      "$base.translation.tsv"
+    lean -M4096 -s131072 --run -- proofs/rsd-proofs/LiexportMain.rsd --module "$module" "$@" > "$base.liexport"
+    mutant="$base.wrong-sort"
+    printf '%s\n' 'def badProofUniverse : Type := Prf Set.' > "$mutant.dk"
+    lean -M4096 -s131072 --run -- "$src/HolLight.lean" \
+      --partition "$out/HolPointedWrongSort$id.olean" "$mutant.tsv" --inhabited "$mutant.dk"
+    awk -F '\t' '$3 == "badProofUniverse" {
+      print; if ($4 == "refused" && $5 ~ /^"dk_target_elaboration application type mismatch/) found++
+    } END {exit found != 1}' "$mutant.tsv"
+    case "$mode" in
+      --pointed-shard-export)
+        awk -F '\t' 'BEGIN {OFS="\t"} NR>1 {$1="cone.dk"} {print}' \
+          "$base.translation.tsv" > "$base.translation.pending"
+        mv "$base.translation.pending" "$base.translation.tsv"
+        awk -F '\t' 'BEGIN {OFS="\t"} NR>1 {$1="wrong-sort.dk"} {print}' \
+          "$base.wrong-sort.tsv" > "$base.wrong-sort.pending"
+        mv "$base.wrong-sort.pending" "$base.wrong-sort.tsv"
+        shard_export_manifest "$module" "$input" > "$base.export.pending"
+        mv "$base.export.pending" "$base.export.sha256"
+        sha256sum "$base.export.sha256"
+        ;;
+      --pointed-shard) replay_shard "$base" "$id" "$input" ;;
+      *)
+        replay_pointed "$base" "$root"
+        sha256sum "$input" "$base.translation.tsv" "$base.liexport" "$base.rsx" "$base.log" "$mutant.tsv"
+        ;;
+    esac
+    exit 0
+  fi
+  base="$out/hol-pointed-rule-squares"
+  if [ "$mode" = --pointed-interpretation ]; then
+    lean -M2048 -s131072 --run -- proofs/rsd-proofs/LiexportMain.rsd --module HolSignature \
+      --prefix Polyproof.HolSignature \
+      Polyproof.HolPointed.rule_0 Polyproof.HolPointed.rule_1 Polyproof.HolPointed.rule_2 > "$base.liexport"
+  else
+    lean -M2048 --run -- proofs/rsd-proofs/LiexportMain.rsd --module HolPointedTheory \
+      Polyproof.HolPointed.rule_0 Polyproof.HolPointed.rule_1 Polyproof.HolPointed.rule_2 > "$base.liexport"
+  fi
+
+  LEAN_RSX_CACHE="$engine" sh reports/lean-rsx/recipes/build.recipe unit
+  export LEAN_PATH="$out:$engine/out/lean-rsx:$engine/oleans:$engine/rsd-cert-build/lib"
+  {
+    printf '%s\n' 'import RsxFromLean'
+    for part in RcicLevelZero RcicLevelDec RcicSortLevelBridge RcicLevelCalc \
+      RcicUniverseClass RcicInductivePolicy RcicFamRef RcicIndGroupJudgment RcicSubstCalc \
+      RcicIota RcicEnv RcicIotaShapeStable RcicTypedIdxAdmitted RcicTypedEnv \
+      RcicAnnSyntax RcicAnnStep RcicAnnDecl RcicAnnGroup RcicCtxMorph RcicWeaken \
+      RcicParRedCore RcicParRedSortWall RcicAnnEnvBridge RcicTypedReadMorphism \
+      RcicTypedGroup RcicTypedScopeCheck RcicTypedConv; do
+      cat "semantics/Rsx/Ext/Transport/$part.rsd"
+    done
+    sed '1{/^import Core$/d;}' "$src/RuleTransport.lean"
+  } > "$out/PolyproofCoreConv.lean"
+  lean -M2048 -s131072 -o "$out/PolyproofCoreConv.olean" "$out/PolyproofCoreConv.lean" > "$base.transport-axioms" ||
+    { cat "$base.transport-axioms"; exit 1; }
+  grep -Fx "'Rsx.FromDedukti.specializeRule' does not depend on any axioms" "$base.transport-axioms"
+  # Reuse the Core declarations inside RsxFromLean for the typed instance proof.
+  printf '%s\n' 'import RsxFromLean' > "$out/Core.lean"
+  printf '%s\n' 'import PolyproofCoreConv' > "$out/RuleTransport.lean"
+  printf '%s\n' 'import PolyproofCoreConv' > "$out/CoreTyConvChain.lean"
+  {
+    printf '%s\n' 'import PolyproofCoreConv'
+    sed '/^import /d' semantics/Rsx/Transport/source/rcic/RcicTypedWeaken.rsd
+  } > "$out/CoreWeakening.lean"
+  write_substitution_calculus > "$out/CoreSubstCalc.lean"
+  for module in Core CoreWeakening CoreSubstCalc RuleTransport CoreTyConvChain; do
+    lean -M2048 -s131072 --root="$out" -o "$out/$module.olean" "$out/$module.lean"
+  done
+  write_level_transport > "$out/CoreLevels.lean"
+  lean -M2048 -s131072 --root="$out" -o "$out/CoreLevels.olean" "$out/CoreLevels.lean"
+  build_recursive_composition
+  member_axioms="$base.member-axioms"
+  : > "$member_axioms"
+  for module in Reference TheoryProfile ConversionShape KindShape HolRewrites Preservation IotaSubstitution CoreSubstitution \
+    HolRuleInstances CoreContextTyping CoreLevelCongruence CoreMemberLevels KindInterpretation SourceSubstitution SourceLocalization \
+    HolParallel SourceTyping HolSourceGrade HolSourceGradeTyping SourceTypingTransport SourceReduction \
+    KindConversion ContextualSteps ContextReplacement HolRankedConversion HolRankedTyping HolSignatureTyping \
+    CoreRegularity TypedBeta CoreTypeUniqueness HolRootReplay HolPreservation \
+    HolElNormalization HolCodeTyping HolObjectTypes HolObjectTyping HolObjectSubstitution \
+    HolObjectBeta HolObjectSteps HolProofTypes HolProofRoots HolProofSteps HolProofTyping HolShape HolImage; do
+    lean -M2048 --root="$src" -o "$out/$module.olean" "$src/$module.lean" >> "$member_axioms" ||
+      { rc=$?; cat "$member_axioms"; exit "$rc"; }
+  done
+  for proof in instances instanceCasts; do
+    name=Rsx.FromDedukti.CanonicalMemberTypesSorted.$proof
+    grep -Fx \
+      -e "'$name' does not depend on any axioms" \
+      -e "'$name' depends on axioms: [propext]" \
+      -e "'$name' depends on axioms: [Quot.sound]" \
+      -e "'$name' depends on axioms: [propext, Quot.sound]" "$member_axioms"
+  done
+  lean -M2048 -s131072 -o "$out/HolRuleWitness.olean" "$src/HolRuleWitness.lean" > "$base.axioms" ||
+    { cat "$base.axioms"; exit 1; }
+  for proof in check checkSignatureRow checkRewriteAlignment \
+    closedOfBridgeTable sortedOfBridgeTable levelsOfBridgeTable iotaLevelsOfBridgeTable \
+    InnerTyping.inContext CheckedInterpretation.rewriteRoot \
+    CheckedInterpretation.preservesFromSourceSteps CheckedInterpretation.preserves CheckedInterpretation.certifyHol; do
+    name=Dedukti.HolRuleWitness.$proof
+    grep -Fx \
+      -e "'$name' does not depend on any axioms" \
+      -e "'$name' depends on axioms: [propext]" \
+      -e "'$name' depends on axioms: [Quot.sound]" \
+      -e "'$name' depends on axioms: [propext, Quot.sound]" "$base.axioms"
+  done
+  if [ "$mode" = --pointed-interpretation ]; then
+    shift 3
+    for module in HolTheoryProfile HolSample; do
+      lean -M2048 --root="$src" -o "$out/$module.olean" "$src/$module.lean"
+    done
+    lean -M2048 --root="$src" -o "$out/HolSampleReplay.olean" "$src/HolSampleReplay.lean" > "$base.log" ||
+      { cat "$base.log"; exit 1; }
+    printf '%s\n' "$base.liexport" "$theory" "$@" > "$out/HolSampleReplay.inputs"
+    cat > "$out/HolSampleReplayRun.lean" <<'EOF'
+import HolSampleReplay
+
+#eval show IO Unit from do
+  let some input ← IO.getEnv "DEDUKTI_HOL_REPLAY_INPUT"
+    | throw (IO.userError "Missing HOL replay input manifest")
+  let arguments : List String := ((← IO.FS.readFile input).splitOn "\n").filter (· != "")
+  match arguments with
+  | signature :: theory :: slices => Dedukti.HolSampleReplay.run signature theory slices
+  | _ => throw (IO.userError "Expected the signature and the Dedukti theory")
+EOF
+    DEDUKTI_HOL_REPLAY_INPUT="$out/HolSampleReplay.inputs" \
+      lean -M2048 -s131072 "$out/HolSampleReplayRun.lean" >> "$base.log" ||
+      { cat "$base.log"; exit 1; }
+    if [ "$#" -gt 0 ]; then sha256sum "$@"; fi
+    for proof in certifySlice replayProfile; do
+      grep -Fx "'Dedukti.HolSampleReplay.$proof' depends on axioms: [propext, Quot.sound]" "$base.log"
+    done
+    grep -Fx 'HOL_EL_PROFILE subject=not equal_q=1 typed=2/2 typeMismatch=1/1' "$base.log"
+    grep -Fx 'HOL_SHAPE_MUTANT source_typable=1 refused=1 reason=not_hol_shaped site=term path=arg' "$base.log"
+  else
+    printf '%s\n' 'import HolRuleWitness' \
+      "#eval discard (Dedukti.HolRuleWitness.replay \"$base.liexport\")" > "$out/HolRuleWitnessRun.lean"
+    lean -M2048 -s131072 "$out/HolRuleWitnessRun.lean" > "$base.log" ||
+      { cat "$base.log"; exit 1; }
+  fi
+  cat "$base.log"
+  grep -Fx 'CORE_RULE_SQUARES accepted=3/3 mutants_refused=1/1' "$base.log"
+  if [ "$mode" = --pointed-interpretation ]; then
+    grep -Fx 'CORE_HOL_CHOICE_SOURCE parameter=LocalParameter ranked_constants=32/32 binder_sample=1 mutant_refused=1/1' "$base.log"
+    grep -Fx 'CORE_HOL_CHECKED_SIGNATURE shape=1 grades=1 scoped=1 sorted=1 rewrite_kinding=3/3' "$base.log"
+  fi
+  grep -Fx 'CORE_RULE_INSTANCES accepted=3/3' "$base.log"
+  grep -Fx 'CORE_RULE_TEMPLATES accepted=3/3' "$base.log"
+  grep -E '^CORE_RULE_ENV members=[0-9]+ witness=EnvClosed$' "$base.log"
+  if [ "$mode" = --pointed-interpretation ]; then
+    grep -E '^CORE_HOL_INTERPRETATION env_members=[0-9]+ signature=33/33 rewrite_witnesses=3/3 scope=selection_premises$' "$base.log"
+    grep -Fx 'CORE_HOL_RANKED_SIGNATURE applied_wrappers_aligned=33/33 closed_rows=32/33' "$base.log"
+    grep -E '^CORE_HOL_SIGNATURE name=choice tail=[0-9]+ applied_wrapper=HasTyT closed_image=false$' "$base.log"
+    grep -Fx 'CORE_HOL_CHOICE parameter=HasTyT wrapper=ConvT binder=1 mutant_refused=1/1' "$base.log"
+    grep -Fx 'CORE_HOL_CHOICE_WEAKEN context=arbitrary_prefix witness=HasTyT binder_sample=2 mutant_refused=1/1' "$base.log"
+    grep -Fx 'CORE_HOL_SOURCE_RULE_ALIGNMENT checked=3/3 witness=AlignedRewrite ranked_rhs=3/3' "$base.log"
+    grep -Fx 'CORE_HOL_IMAGE checked_constants=33 checked_bodies=2 rewrite_endpoints=6 witness=MixedTyping' "$base.log"
+    sha256sum "$out/HolSignature.lean" "$out/HolSignature.names"
+  else
+    grep -Fx 'CORE_RULE_MEMBER_TYPES accepted=22/22 witness=CanonicalMemberTypesSorted' "$base.log"
+    grep -Fx 'CORE_RULE_MEMBER_INSTANCES accepted=22/22 witnesses=MemberTypesSorted+MemberInstanceCasts' "$base.log"
+  fi
+  grep -Fx 'CORE_RULE_INNER_TYPES accepted=3/3' "$base.log"
+  sha256sum "$src/HolRuleWitness.lean" "$src/RuleTransport.lean" "$out/CoreLevels.lean" \
+    "$src/CoreLevelCongruence.lean" "$src/CoreMemberLevels.lean" "$base.liexport" "$base.axioms" \
+    "$member_axioms" "$base.log"
+  exit 0
+  ;;
+--partition)
+  module=${4:?pass a module name followed by optional --import MODULE and Dedukti inputs}
+  shift 4
+  case "$module" in
+    *[!a-zA-Z0-9_]*|[0-9]*) exit 2 ;;
+  esac
+  base="$out/$module"
+  lean -M2048 -s131072 -o "$out/HolFoundation.olean" "$proofs/HolFoundation.lean"
+  lean -M2048 -s131072 --run "$src/HolLight.lean" "$theory" "$out/HolTheory.lean"
+  lean -M2048 -s131072 -o "$out/HolTheory.olean" "$out/HolTheory.lean"
+  lean -M4096 -s131072 --run -- "$src/HolLight.lean" \
+    --partition "$base.olean" "$base.translation.tsv" "$@"
+
+  set -f
+  set -- $(awk -F '\t' '$4=="candidate" {print $5}' "$base.translation.tsv")
+  if [ "$#" -gt 0 ]; then
+    lean -M4096 -s131072 --run -- proofs/rsd-proofs/LiexportMain.rsd --module "$module" "$@" > "$base.liexport"
+    "$engine/driver" emit "$base.liexport" 1000000 "$base.rsx" > "$base.log"
+    cmp "$base.rsx" "$base.rsx.re"
+    grep -F 'ADMIT outcome=' "$base.log"
+    sha256sum "$base.liexport" "$base.rsx" "$base.log"
+  else
+    printf 'ADMIT outcome=no_candidates table=0\n' > "$base.log"
+  fi
+  awk -F '\t' '
+    BEGIN {OFS="\t"}
+    FNR == NR {
+      n = split($0, fields, " ")
+      if (fields[1] != "ROW" || fields[n] !~ /^names=/) next
+      name = substr(fields[n], 7)
+      receiptCount[name]++
+      for (i = 1; i < n; i++) {
+        if (fields[i] ~ /^stage=/) stage[name] = substr(fields[i], 7)
+        if (fields[i] ~ /^code=/) code[name] = substr(fields[i], 6)
+        if (fields[i] ~ /^admitted=/) verdict[name] = substr(fields[i], 10)
+      }
+      next
+    }
+    FNR == 1 {
+      print $1, $2, $3, $4, $5, $6, "rcic_admitted", "rcic_stage", "rcic_code", $7, $8, $9
+      next
+    }
+    {
+      rows++
+      if ($4 == "refused") {lowerRefused++; print $1, $2, $3, $4, $5, $6, "", "", "", $7, $8, $9; next}
+      name = $5
+      if ($4 != "candidate" || receiptCount[name] != 1 ||
+          (verdict[name] != "true" && verdict[name] != "false") ||
+          (verdict[name] == "true" && stage[name] != "EnvWfT")) {
+        print "Invalid R-CIC receipt for " name > "/dev/stderr"
+        exit 1
+      }
+      if (verdict[name] == "true") {
+        admitted++
+        if ($3 ~ /^lem[0-9]+$/) proofs++
+      } else targetRefused++
+      print $1, $2, $3, $4, $5, $6, verdict[name], stage[name], code[name], $7, $8, $9
+    }
+    END {
+      printf "HOL_TARGET declarations=%d admitted=%d proof_admitted=%d lower_refused=%d target_refused=%d\n",
+        rows, admitted, proofs, lowerRefused, targetRefused > "/dev/stderr"
+    }
+  ' "$base.log" "$base.translation.tsv" > "$base.verdicts.tsv"
+  sha256sum "$base.translation.tsv" "$base.verdicts.tsv"
+  exit 0
+  ;;
+--foundation|--foundation-positive|--foundation-mutant)
+  fixture=${4:?pass the pinned dedukti_foundation.dk}
+  test "$(sha256sum "$fixture" | cut -d ' ' -f 1)" = \
+    9b9c4b95348aa8bea547cf469ad54da9f9ec2a7ac79b979e8296a2ee0cb43155
+  lean -M2048 -o "$out/HolFoundation.olean" "$proofs/HolFoundation.lean"
+  lean -M2048 --run -- "$src/HolLight.lean" --foundation "$fixture" "$out/HolFoundationExport.lean"
+  set --
+  for proof in T_DEF AND_DEF IMP_DEF FORALL_DEF EXISTS_DEF OR_DEF F_DEF NOT_DEF EXISTS_UNIQUE_DEF; do
+    name=Polyproof.HolLight.dk_lemthm_$proof
+    printf '\n#print axioms %s\n' "$name" >> "$out/HolFoundationExport.lean"
+    set -- "$@" "$name"
+  done
+  lean -M2048 -o "$out/HolFoundationExport.olean" "$out/HolFoundationExport.lean" > "$out/hol-foundation-axioms.log"
+  cat "$out/hol-foundation-axioms.log"
+  for name do
+    grep -Fx \
+      -e "'$name' does not depend on any axioms" \
+      -e "'$name' depends on axioms: [propext]" \
+      -e "'$name' depends on axioms: [propext, Quot.sound]" \
+      "$out/hol-foundation-axioms.log"
+  done
+  base="$out/hol-foundation"
+  if [ "$mode" != "--foundation-mutant" ]; then
+    lean -M2048 --run -- proofs/rsd-proofs/LiexportMain.rsd --module HolFoundationExport "$@" > "$base.liexport"
+    "$engine/driver" emit "$base.liexport" 1000000 "$base.rsx" > "$base.log"
+    grep -F 'ADMIT outcome=accepted' "$base.log"
+    for name do
+      awk -v expected="$name" '$0 ~ /^ROW .*stage=EnvWfT .*admitted=true / && $NF == "names=" expected {print; count++}
+        END {if (count != 1) exit 1}' "$base.log"
+    done
+    printf 'FOUNDATION admitted=9/9\n'
+    sha256sum "$base.log" "$base.rsx"
+    if [ "$mode" = "--foundation-positive" ]; then
+      exit 0
+    fi
+    "$engine/rsxrt" "$base.rsx" "$base.re.rsx"
+    cmp "$base.rsx" "$base.re.rsx"
+  fi
+
+  # Replay the source wrong-body mutant without changing the theorem type.
+  # Build only the cone of the original and replacement proofs.
+  mutant="$out/hol-foundation-mutant"
+  lean -M2048 --run -- proofs/rsd-proofs/LiexportMain.rsd --module HolFoundationExport \
+    Polyproof.HolLight.dk_lemthm_FORALL_DEF Polyproof.HolLight.dk_lemthm_EXISTS_DEF > "$mutant.original.liexport"
+  awk '
+  $2 == "#NS" && $4 == "dk_lemthm_FORALL_DEF" { donor = $1 }
+  $2 == "#NS" && $4 == "dk_lemthm_EXISTS_DEF" { recipient = $1 }
+  $1 == "#THM" && $2 == donor && $3 == 0 { wrongBody = $5 }
+  $1 == "#THM" && $2 == recipient && $3 == 0 { entry = $0; next }
+  { print }
+  END {
+    if (entry == "" || wrongBody == "") exit 2
+    count = split(entry, fields, " ")
+    if (fields[5] == wrongBody) exit 2
+    fields[5] = wrongBody
+    for (i = 1; i <= count; i++) printf "%s%s", fields[i], (i == count ? "\n" : " ")
+  }
+  ' "$mutant.original.liexport" > "$mutant.liexport"
+  rc=0
+  "$engine/driver" admit "$mutant.liexport" 1000000 > "$mutant.log" || rc=$?
+  grep -E '^ROW .*stage=theorem.body .*admitted=false .*names=Polyproof\.HolLight\.dk_lemthm_EXISTS_DEF$' "$mutant.log"
+  grep -F 'ADMIT outcome=partial' "$mutant.log"
+  printf 'FOUNDATION mutant_refused=1/1 driver_exit=%s\n' "$rc"
+  sha256sum "$mutant.original.liexport" "$mutant.liexport" "$mutant.log"
+  exit 0
+  ;;
+esac
+
+lean -M2048 --run "$src/HolLight.lean" "$theory" "$out/HolTheory.lean"
+if [ "$mode" = "--rules-only" ]; then
+  for i in 0 1 2; do
+    printf '\n#print axioms Polyproof.HolLight.rule_%s\n' "$i" >> "$out/HolTheory.lean"
+  done
+fi
+lean -M2048 -o "$out/HolTheory.olean" "$out/HolTheory.lean"
+lean -M2048 -o "$out/HolRuleControl.olean" "$proofs/HolRuleControl.lean"
+lean -M2048 --run -- proofs/rsd-proofs/LiexportMain.rsd --module HolRuleControl \
+  Polyproof.HolLight.rule_0 Polyproof.HolLight.rule_1 Polyproof.HolLight.rule_2 \
+  Polyproof.HolLight.reversedImplicationRule > "$out/hol-theory.liexport"
+
+"$engine/driver" emit "$out/hol-theory.liexport" 1000000 "$out/hol-theory.rsx" > "$out/hol-theory.log"
+cat "$out/hol-theory.log"
+grep -F 'ADMIT outcome=accepted' "$out/hol-theory.log"
+for i in 0 1 2; do
+  grep -E "^ROW .*stage=EnvWfT .*admitted=true .*names=Polyproof\.HolLight\.rule_$i\$" "$out/hol-theory.log"
+done
+"$engine/rsxrt" "$out/hol-theory.rsx" "$out/hol-theory.re.rsx"
+cmp "$out/hol-theory.rsx" "$out/hol-theory.re.rsx"
+
+refuse_retargeted_proof() {
+  selected=$1
+  wrongTypeName=$2
+  baseline=$3
+  mutant=$4
+  # Keep the body and change the theorem type to the control proposition.
+  # Defer its declaration until both the body and the new type are defined.
+  awk -v selected="$selected" -v wrongTypeName="$wrongTypeName" '
+  $2 == "#NS" && $4 == selected { rule = $1 }
+  $2 == "#NS" && $4 == wrongTypeName { wrong = $1 }
+  $1 == "#DEF" && $2 == wrong && $3 == 0 { wrongType = $5 }
+  $1 == "#THM" && $2 == rule && $3 == 0 { entry = $0; next }
+  { print }
+  END {
+    if (entry == "" || wrongType == "") exit 2
+    count = split(entry, fields, " ")
+    fields[4] = wrongType
+    for (i = 1; i <= count; i++) printf "%s%s", fields[i], (i == count ? "\n" : " ")
+  }
+  ' "$baseline.liexport" > "$mutant.liexport"
+  rc=0
+  "$engine/driver" admit "$mutant.liexport" 1000000 > "$mutant.log" || rc=$?
+  cat "$mutant.log"
+  grep -E "^ROW .*stage=theorem.body .*admitted=false .*names=Polyproof\.HolLight\.$selected\$" "$mutant.log"
+  grep -F 'ADMIT outcome=partial' "$mutant.log"
+  printf 'MUTANT proof=%s driver_exit=%s\n' "$selected" "$rc"
+  sha256sum "$baseline.rsx" "$mutant.liexport"
+}
+
+refuse_retargeted_proof rule_1 reversedImplicationRule "$out/hol-theory" "$out/hol-rewrite-mutant"
+
+if [ "$mode" = "--rules-only" ]; then
+  exit 0
+fi
+
+lean -M2048 -o "$out/PolyproofList.olean" "$proofs/PolyproofList.lean"
+lean -M2048 -o "$out/HolListAlignment.olean" "$proofs/HolListAlignment.lean" > "$out/hol-alignment-axioms.log"
+for proof in toNat_fromNat fromNat_toNat toList_fromList fromList_toList append_toList length_toNat aligned; do
+  grep -Fx "'Polyproof.HolLight.$proof' does not depend on any axioms" "$out/hol-alignment-axioms.log"
+done
+lean -M2048 --run -- proofs/rsd-proofs/LiexportMain.rsd --module HolListAlignment \
+  Polyproof.HolLight.toNat_fromNat Polyproof.HolLight.fromNat_toNat \
+  Polyproof.HolLight.toList_fromList Polyproof.HolLight.fromList_toList \
+  Polyproof.HolLight.append_toList Polyproof.HolLight.length_toNat \
+  Polyproof.HolLight.aligned Polyproof.HolLight.wrongAppendEquation > "$out/hol-alignment.liexport"
+"$engine/driver" emit "$out/hol-alignment.liexport" 1000000 "$out/hol-alignment.rsx" > "$out/hol-alignment.log"
+cat "$out/hol-alignment.log"
+grep -F 'ADMIT outcome=accepted' "$out/hol-alignment.log"
+grep -E '^ROW .*stage=EnvWfT .*admitted=true .*names=Polyproof\.HolLight\.aligned$' "$out/hol-alignment.log"
+"$engine/rsxrt" "$out/hol-alignment.rsx" "$out/hol-alignment.re.rsx"
+cmp "$out/hol-alignment.rsx" "$out/hol-alignment.re.rsx"
+refuse_retargeted_proof append_toList wrongAppendEquation "$out/hol-alignment" "$out/hol-symbol-mutant"

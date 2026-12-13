@@ -1,0 +1,2 @@
+library_id	files	theory_q	constants	rules	ho_rules	records_total	records_admitted	records_refused	e1_admitted	e1_sample	composed	e1_mutants_refused	refusals	records_table_q
+opentheory	2	c71cfcd6e1ba95eca7505573a2f3bf04735a92990b212ea43f293299dd41cd82	19	1	0	47	47	0	2	2	1	4/4	none	51247a406b68a64890117cf699a156b382dfb72d3d94efb8d30523bb073ba8f7

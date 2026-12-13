@@ -1,0 +1,14 @@
+6faf6530819a0bc6d6092a2d9b974ea8e8adfec955d0e51e02e1f82734264d14  lean-toolchain
+a29df6f697254cef0c30d871aec2088a98d6992708e10945d7ce14f63c529c66  reports/dedukti-web/ATTACHED.tsv
+4c22cff9382acf23525f8ecfd03ca412889e76410a42e3fba17cfcca31ea35f8  reports/dedukti-web/GDV-TSTP.tsv
+e8e3b83af0e65aafa8c2d80bc152039c2e3690a24f3609f832ec6d35d57219dd  reports/dedukti-web/receipts/class-attach/binaries.sha256
+dd0de6222d5ffeda1bdf20a8ca1863b3522535b19615aee5f986d936bb1220fa  reports/dedukti-web/receipts/class-attach/first-order-modulo/attachment.tsv
+797d3ed4b09e767ab061774e8d62e4839dd1613b0241685000971fad2bbf9b3a  reports/dedukti-web/receipts/class-attach/first-order-modulo/dk-controls.tsv
+fea6fe2c8ec76ca9f36e4727cc170d89d62fcfa88a78106e805584cf3b243958  reports/dedukti-web/receipts/class-attach/first-order-modulo/dk-ill_typed_app.log
+c19bbca8290c095c5e0db3b82986a70960d6eafd61f72282ad161a5333e79ccf  reports/dedukti-web/receipts/class-attach/first-order-modulo/dk-missing_premise.log
+01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b  reports/dedukti-web/receipts/class-attach/first-order-modulo/dk-positive_control.log
+3347f199874d18493b0bfc95f5d7a696aabff899d1cc24684c188c8cbe7fd455  reports/dedukti-web/receipts/class-attach/first-order-modulo/dk-wrong_proof.log
+664fb9b047bc3018ca8cee9234076c810d3424a1e785aa0b04b5dea2da39c507  reports/dedukti-web/receipts/class-attach/first-order-modulo/dk-wrong_statement.log
+6aca32342cabb9b4788e171d00efa58c172828bf2271a5cbe2fe8816ce3b926b  reports/dedukti-web/receipts/class-attach/first-order-modulo/summary.tsv
+244c9917c7d92fbd95cbb4d8a06feb41058e10296fe9a8c42811121bf98c39fe  reports/dedukti-web/receipts/class-attach/first-order-modulo/tools.sha256
+9054c9f4225086169ce782a9d7b6c636b82c4a172f8e269372d8e020c8ed752d  semantics/Rsx/FromDedukti/batch/ByteReader.lean

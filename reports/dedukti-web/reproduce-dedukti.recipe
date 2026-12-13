@@ -1,0 +1,27 @@
+#!/bin/sh
+set -eu
+export LC_ALL=C
+if [ "$#" -ne 2 ]; then
+  printf 'usage: sh reports/dedukti-web/reproduce-dedukti.recipe ARCHIVE_ROOT NEW_OUTPUT_DIR\n' >&2
+  exit 2
+fi
+archive=$(realpath "$1")
+mkdir "$2"
+out=$(realpath "$2")
+web=$(dirname "$(realpath "$0")")
+cd "$web/../.."
+replay=$web/reproduction
+
+sh "$replay/reproduce-producers.recipe" "$archive/producers" "$out/native"
+sh "$replay/reproduce-lambdapi.recipe" "$archive/producers" "$out/lambdapi"
+sh "$replay/reproduce-tstp.recipe" "$archive/producers" \
+  "$out/lambdapi/modules/D20_lambdapi_zenon" "$out/tstp"
+mkdir "$out/normalized"
+for modules in "$out"/native/modules/* "$out"/lambdapi/modules/* "$out"/tstp/modules/*; do
+  test -d "$modules"
+  ln -s "$modules" "$out/normalized/${modules##*/}"
+done
+sh "$web/reproduce.recipe" "$archive/census" "$out/normalized" "$out/census"
+sh "$replay/reproduce-a2.recipe" "$archive/classes" "$out/classes"
+sh "$replay/reproduce-hol-bridges.recipe" "$out/native/modules/D03_holide_export" \
+  "$archive/census/predicativize_repo/predicativize.tar.gz" "$archive/kernels" "$out/hol-bridges"

@@ -1,0 +1,12 @@
+field	value
+library_q	85ea70c30a7d11805f6d89454cfeff423f6af0c2c70b75973c08a29274cb6790
+tool_q	0577b1874d80b3e35a557e81dbb663543b6959268e722c8625e9a44e68e49c27
+job	graft-level1-saved-elaboration-20261211-021318-27956
+raw_log_sha256	39da0f35d3339136d04ee5b4ceed2d168b814ea37bd3c0ab5d8f85fd37b26c9b
+pin	fa8c95a51b5cc3b6d68e1a6ec7a1eea11136858f
+archive_sha256	0d3644ef5f2a72c0fac235ee4ab53c800b7eae18e2ac9c8ed7f280cccf86fa5a
+theory_q	b2da9591f593dded1c8b981b8fc721476d6e38b696fde6b98b39090b1cad2991
+records_q	32e5d8f740806bb18d09ef1ec0ce14727abac1a52f52481ee75f0ebff26d50b8
+result	85/85 records, 18/18 E1 witnesses, including 3 definitions and 15 theorems
+controls	4/4 E0 and 4/4 E1
+premise	GlobalWf

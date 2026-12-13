@@ -1,0 +1,129 @@
+#!/bin/sh
+# Rebuild the historical native proof producers and regenerate their Dedukti modules.
+set -eu
+export LC_ALL=C
+base=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+if [ "$#" -ne 2 ]; then
+  printf 'usage: sh reproduce-producers.recipe ARCHIVE_DIR NEW_OUTPUT\n' >&2
+  exit 2
+fi
+archives=$(CDPATH='' cd -- "$1" && pwd)
+mkdir "$2"
+output=$(CDPATH='' cd -- "$2" && pwd)
+build="$output/build"
+modules="$output/modules"
+mkdir "$build" "$modules"
+for tool in ocamlopt ocamlc ocamldep ocamllex ocamlyacc; do
+  command -v "$tool" >/dev/null
+done
+ocamlopt -version > "$output/ocaml-version.txt"
+(cd "$archives" && sha256sum -c "$base/producer-archives.sha256")
+
+unpack() {
+  mkdir "$build/$1"
+  tar -xzf "$archives/$1.tar.gz" --strip-components=1 -C "$build/$1"
+}
+
+compat() {
+  python3 - "$@" <<'PY'
+from pathlib import Path
+import re
+import sys
+for arg in sys.argv[1:]:
+    path = Path(arg)
+    text = path.read_text(encoding="latin-1")
+    text = text.replace("Pervasives.", "Stdlib.")
+    text = re.sub(r"\b(String|Char)\.lowercase\b", r"\1.lowercase_ascii", text)
+    path.write_text(text, encoding="latin-1")
+PY
+}
+
+compile_ocaml() {
+  ordered=$(ocamldep -sort ./*.mli ./*.ml)
+  set --
+  for file in $ordered; do
+    case "$file" in
+      *.mli) ocamlc -c "$file" ;;
+      *.ml) ocamlopt -O2 -c "$file"; set -- "$@" "${file%.ml}.cmx" ;;
+    esac
+  done
+  ocamlopt -O2 "$@" -o producer
+}
+
+produce_holide() (
+  unpack holide_exporter
+  unpack opentheory
+  cd "$build/holide_exporter/src"
+  rm -f test.ml
+  compat ./*.ml
+  sorted=$(ocamldep -sort ./*.ml)
+  # The dependency order returned by ocamldep is a list of source filenames.
+  ocamlopt -O2 -I +str str.cmxa $sorted -o producer
+  dest="$modules/D03_holide_export"
+  mkdir "$dest"
+  cp ../dedukti/hol.dk "$dest/"
+  for article in axiom-extensionality bool-class bool-def bool-ext bool-int function-def function-thm unit-def; do
+    module=$(printf '%s' "$article" | tr - _)
+    ./producer --quiet -o "$dest/$module.dk" "$build/opentheory/data/theories/$article/$article.art"
+  done
+)
+
+produce_smt2d() (
+  unpack smt2d
+  cd "$build/smt2d"
+  compat ./*.ml ./*.mli lexer.mll parser.mly
+  ocamllex lexer.mll
+  ocamlyacc parser.mly
+  compile_ocaml
+  dest="$modules/D16_smt2d_qfuf"
+  mkdir "$dest"
+  cp logic.dk "$dest/"
+  for bench in "$base"/fixtures/*.smt2; do
+    name=${bench##*/}
+    module=$(printf '%s' "${name%.smt2}" | tr - _)
+    ./producer "$bench" > "$dest/$module.dk"
+  done
+)
+
+produce_lrat2dk() (
+  unpack lrat2dk
+  cd "$build/lrat2dk"
+  compat ./*.ml ./*.mli ./*.mll
+  for lexer in ./*.mll; do ocamllex "$lexer"; done
+  rm -f ptset.mli ppx_remove_debug.ml debug_printers.ml analyse_lexer.ml filter_lexer.ml cleandk.ml
+  compile_ocaml
+  dest="$modules/D17_lrat2dk_unsat"
+  mkdir "$dest"
+  cp dedukti_prefix "$dest/dedukti_prefix.dk"
+  for proof in example-4-vars example-5-vars example-Schur uuf-30-1 uuf-50-2 uuf-50-3; do
+    module=$(printf '%s' "$proof" | tr - _)
+    ./producer -o "$dest/$module.dk" "examples/$proof"
+  done
+)
+
+for producer in holide smt2d lrat2dk; do
+  "produce_$producer" > "$output/$producer.log" 2>&1
+  printf 'PRODUCED %s\n' "$producer"
+done
+
+python3 - "$base/modules.tsv" "$modules" >"$output/module-checks.tsv" <<'MODULES'
+import csv
+import hashlib
+from pathlib import Path
+import sys
+libraries = {"D03_holide_export", "D16_smt2d_qfuf", "D17_lrat2dk_unsat"}
+with open(sys.argv[1], newline="") as handle:
+    expected = {(row["library_id"], row["module"]): row["sha256"]
+                for row in csv.DictReader(handle, delimiter="\t") if row["library_id"] in libraries}
+root = Path(sys.argv[2])
+actual = {(path.parent.name, path.name): hashlib.sha256(path.read_bytes()).hexdigest()
+          for path in root.glob("*/*.dk")}
+equal = 0
+for key in sorted(expected.keys() | actual.keys()):
+    left, right = expected.get(key), actual.get(key)
+    print(*key, left or "missing", right or "missing", sep="\t")
+    equal += left == right
+print(f"PRODUCED_MODULES_EQUAL {equal}/{len(expected)}")
+sys.exit(expected != actual)
+MODULES
+tail -1 "$output/module-checks.tsv"

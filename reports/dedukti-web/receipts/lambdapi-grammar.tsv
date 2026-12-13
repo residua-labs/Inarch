@@ -1,0 +1,11 @@
+field	value
+library_q	5026cdebda853e4598de2aed885234e451c2c711cbef516c458aa7cca1daf5a7
+tool_q	2bad72856c1fdd36b8d67f82e9e27063cb6abca2421e857c83c2fa1334741a7b
+job	graft-lp-grammar-r9-20261211-023333-81449
+raw_log_sha256	e4a4b07d84c8252d80130bc2d1c472d18d51eebe920749f7fef2d7fc1650122f
+theory_q	5026cdebda853e4598de2aed885234e451c2c711cbef516c458aa7cca1daf5a7
+records_q	be9bfbf37cc74526af5d74469f0a41a6cfbaad998abcf668f046ca911ddefe38
+measured_recipe_sha256	4139c44178b0e8864adfaeee813509f1a33922a156148f169d86472f954dfe74
+result	6/6 records, 6/6 E1 witnesses, and one higher-order rule
+controls	4/4 E1 mutants, associativity refused at source, commutativity refused at export, AC refused by reader, escaped import refused at E0 and reader
+premise	GlobalWf

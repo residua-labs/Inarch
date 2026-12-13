@@ -1,0 +1,4 @@
+6faf6530819a0bc6d6092a2d9b974ea8e8adfec955d0e51e02e1f82734264d14  lean-toolchain
+e8e3b83af0e65aafa8c2d80bc152039c2e3690a24f3609f832ec6d35d57219dd  reports/dedukti-web/receipts/class-attach/binaries.sha256
+dd0de6222d5ffeda1bdf20a8ca1863b3522535b19615aee5f986d936bb1220fa  reports/dedukti-web/receipts/class-attach/first-order-modulo/attachment.tsv
+9054c9f4225086169ce782a9d7b6c636b82c4a172f8e269372d8e020c8ed752d  semantics/Rsx/FromDedukti/batch/ByteReader.lean

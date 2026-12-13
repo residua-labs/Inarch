@@ -1,0 +1,49 @@
+role	path	required_for
+manifest	input/MANIFEST.tsv	slim input object lookup
+object_store	~/.residua-rhizome/graph-store-v1.sqlite.landing-objects	host-local object materialization only
+object_store	~/.residua-remote-run/landing-objects	remote object materialization fallback
+recipe	reports/polyproof/COQ-C3-replay.recipe	combined replay entry
+recipe	reports/polyproof/coq-input-store.recipe	input materialization
+recipe	reports/polyproof/COQ-E2b3-step.recipe	changed-row translation and dual checking
+recipe	reports/polyproof/COQ-E2b3-join.recipe	aggregate receipt construction
+phase_table	reports/polyproof/cic-b2/c3-stdlib-steps.tsv	executable step parameters
+overlay_table	reports/polyproof/cic-b2/c3-stdlib-overlays.tsv	pinned overlay identity
+seed	input/step8/seed/seed.tar.zst.aa	step8 checkpoint shard
+seed	input/step8/seed/seed.tar.zst.ab	step8 checkpoint shard
+seed	input/step8/seed/seed.tar.zst.ac	step8 checkpoint shard
+seed	input/step8/seed/seed.tar.zst.ad	step8 checkpoint shard
+seed	input/step8/seed/seed.tar.zst.ae	step8 checkpoint shard
+seed	input/step8/seed/seed.tar.zst.af	step8 checkpoint shard
+linux_tools	input/step8/linux/*	steps 8-9 translator and checkers
+linux_tools	input/step10/linux/*	steps 10-11 translator and checkers
+linux_tools	input/step12/linux/*	step 12 translator and checkers
+linux_tools	input/step13/linux/*	step 13 translator and checkers
+linux_tools	input/step14/linux/*	steps 14-18 translator and checkers
+variants	input/step13/variants.tsv	step 13 universe variants
+variants	input/step14/variants.tsv	steps 14 and 18 universe variants
+reference_overlay	input/step8/resume/w2-delta.tar.zst	reference assembly or exact reuse
+reference_overlay	input/step8/resume/w3-delta.tar.zst	reference assembly or exact reuse
+reference_overlay	input/step8/resume/w4-delta.tar.zst	reference assembly or exact reuse
+reference_overlay	input/step8/resume/w5-delta.tar.zst	reference assembly or exact reuse
+reference_overlay	input/step8/resume/w6-delta.tar.zst	reference assembly or exact reuse
+reference_overlay	input/step9/resume/w1-delta.tar.zst	reference assembly or exact reuse
+reference_overlay	input/step10/resume/w1-delta.tar.zst	reference assembly or exact reuse
+reference_overlay	input/step10/resume/w2-delta.tar.zst	reference assembly or exact reuse
+reference_overlay	input/step10/resume/w3-delta.tar.zst	reference assembly or exact reuse
+reference_overlay	input/step10/resume/w4-delta.tar.zst	reference assembly or exact reuse
+reference_overlay	input/step10/resume/w5-delta.tar.zst	reference assembly or exact reuse
+reference_overlay	input/step10/resume/w6-delta.tar.zst	reference assembly or exact reuse
+reference_overlay	input/step10/resume/w7-delta.tar.zst	reference assembly or exact reuse
+reference_overlay	input/step10/resume/w8-delta.tar.zst	reference assembly or exact reuse
+reference_overlay	input/step11/resume/w1-delta.tar.zst	reference assembly or exact reuse
+reference_overlay	input/step11/resume/w2-delta.tar.zst	reference assembly or exact reuse
+reference_overlay	input/step11/resume/w3-delta.tar.zst	reference assembly or exact reuse
+reference_overlay	input/step11/resume/w4-delta.tar.zst	reference assembly or exact reuse
+reference_overlay	input/step11/resume/w5-delta.tar.zst	reference assembly or exact reuse
+reference_overlay	input/step12/resume/w1-delta.tar.zst	reference assembly or exact reuse
+reference_overlay	input/step13/resume/w1-delta.tar.zst	reference assembly or exact reuse
+reference_overlay	input/step14/resume/w1-delta.tar.zst	reference assembly or exact reuse
+reference_overlay	input/step15/resume/w1-delta.tar.zst	reference assembly or exact reuse
+reference_overlay	input/step16/resume/w1-delta.tar.zst	reference assembly or exact reuse
+reference_overlay	input/step17/resume/w1-delta.tar.zst	reference assembly or exact reuse
+reference_overlay	input/step18/resume/w1-delta.tar.zst	reference assembly or exact reuse

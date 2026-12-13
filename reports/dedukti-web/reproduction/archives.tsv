@@ -1,0 +1,31 @@
+library_id	archive	driver	members	arguments
+L02_matita_arith	matita_updated/matita_updated.tar.gz	matita	matita_updated/*.dk	--theory cic,univs --fuel 512 --e0-refused matita_arithmetics_factorial.le_fact_10:checker_wall_cap_240s
+L04_sttforall	sttforall/sttforall.tar.gz	ready	*.dk	--theory sttfa
+L05_sttfa_fermat	predicativize_repo/predicativize.tar.gz	ready	*/input/arith_fermat/*.dk,*/theory/sttfa.dk	--theory sttfa
+L06_focalide	focalide/focalide.tar.gz	ready	focalide_dks/*.dk	--theory dk_logic,zen,dk_builtins,dk_char,dk_bool,dk_int,dk_nat,dk_string,dk_fail,dk_tuple --sample 24
+L11_dedukti_dpll	dedukti_libraries/Libraries.tar.gz	ready	*/examples/dpll/*.dk	--suite --theory dpll,p --sample 12
+L13_lambdapi_stdlib	lambdapi_stdlib_1_1/lambdapi-stdlib-1.1.0.tar.gz	stream	normalized	--theory Stdlib_Set,Stdlib_Prop,Stdlib_FOL,Stdlib_Eq --sample 24
+L03_holide	holide/holide.tar.gz	stream	*.dk	--theory hol --sample 24
+L07_verine	verine/verine.tar.gz	stream	*.dk	--suite --theory logic --sample 24
+L09_geocoq	geocoq/geocoq.tar.gz	stream	*.dk	--theory U,C,Coqine__Coqine --eta --sample 24
+L08_iprovermodulo	iprovermodulo/iProverModulo_dk.tar.gz	stream	*.dk	--pair-suite --theory FOL --sample 24
+L01_matita_predicativize	predicativize_repo/predicativize.tar.gz	stream	*/theory/matita/*.dk,*/input/matita/*.dk	--theory cic,univs --sample 24 --fuel 512 --e0-refused matita_arithmetics_factorial.le_fact_10:checker_wall_cap_240s
+L15_isabelle_sttfa	predicativize_repo/predicativize.tar.gz	stream	*/theory/sttfa.dk,*/input/isabelle_sttfa.dk	--theory sttfa --eta --sample 8
+D09_coqine_tests	coqine/coqine.tar.gz	wave1	join:coqine_fp_test.dk:*/encodings/interfaces/predicates.dk,*/encodings/private/predicates_eta.dk,*/encodings/theories/predicates.dk,*/encodings/fixpoint/predicates.dk,*/encodings/tests/test_fp_predicates.dk	--eta --sample 8
+D12_lean2dk_tests	lean2dk/lean2dk.tar.gz	wave1	*/dk/enc/*.dk,*/dk/tests/*.dk	--theory bool,enc,instantiate,lvl,nat,normalize,sublvl --eta --sample 12
+D21_goeland_nd	goeland/goeland.tar.gz	wave1	normalized	--theory Logic_Goeland_FOL --sample 8
+D26_b_in_dedukti	b_in_dedukti/b_in_dedukti.tar.gz	wave1	normalized	--theory B_syntax --sample 8
+D28_mm2dk_shallow	mm2dk_examples/mm2dk_examples.tar.gz	wave1	normalized	--suite --sample 2
+D29_mml2lambdapi	mml2lambdapi/mml2lambdapi.tar.gz	wave1	normalized	--sample 8
+D30_kamelo_imp	kamelo/kamelo.tar.gz	wave1	normalized	--theory IMP_DICO_imp_dico --sample 2
+D01_hol2dk_kernel	hol2dk/hol2dk.tar.gz	exporters	*/theory_hol.dk	--eta --sample 1
+D03_holide_export	holide_exporter/holide_exporter.tar.gz	exporters	normalized	--theory hol --sample 16
+D10_agda2dedukti	agda2dedukti/agda2dedukti.tar.gz	exporters	*/theory/dk/noEta/*.dk	--sample 1
+D11_personoj_dk	personoj/personoj.tar.gz	exporters	*/encoding.dk/*.dk	--theory personoj_cast,personoj_coercions,personoj_eq,personoj_extra_arity-tools,personoj_lhol,personoj_logical,personoj_nat,personoj_pvs_cert,personoj_restrict --sample 4
+D16_smt2d_qfuf	smt2d/smt2d.tar.gz	exporters	normalized	--suite --theory logic --sample 8
+D17_lrat2dk_unsat	lrat2dk/lrat2dk.tar.gz	exporters	normalized	--suite --theory dedukti_prefix --sample 12
+D19_archsat_classical	archsat/archsat.tar.gz	exporters	*/static/*.dk	--theory dk_logic,logic,cc,epsilon --sample 8
+D20_lambdapi_zenon	lambdapi_logics/lambdapi_logics.tar.gz	exporters	normalized	--theory Stdlib_Bool,Stdlib_Classic,Stdlib_Epsilon,Stdlib_Eq,Stdlib_FOL,Stdlib_Prop,Stdlib_Set --sample 12
+D23_gdv_tstp	gdv/gdv.tar.gz	exporters	normalized	--suite --theory zenon --sample 8
+D24_ekstrakto_trace	ekstrakto/ekstrakto.tar.gz	exporters	normalized	--theory Logic_Zenon_CCC,Logic_Zenon_FOL,Logic_Zenon_ICC,Logic_Zenon_LL,Logic_Zenon_LL_ND,Logic_Zenon_ND,Logic_Zenon_ND_eps,Logic_Zenon_ND_eps_aux,Logic_Zenon_ND_eps_full,Logic_Zenon_zen,Stdlib_Bool,Stdlib_Classic,Stdlib_Epsilon,Stdlib_Eq,Stdlib_FOL,Stdlib_Prop,Stdlib_Set,trace_lemmas_c_0_5,trace_lemmas_c_0_6,trace_lemmas_c_0_7,trace_trace --sample 4
+D27_evb2lp_cantor	evb2lp/evb2lp.tar.gz	exporters	normalized	--theory lib_Prop,lib_Set,lib_Eq,lib_FOL,lib_Bool,lib_Classic,lib_Epsilon,lib_HOL,lib_FunExt,lib_Impred,lib_PropExt --sample 4

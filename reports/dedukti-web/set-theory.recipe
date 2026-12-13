@@ -1,0 +1,33 @@
+#!/bin/sh
+# provenance: ours (searched: DEDUKTI-CLOSE-0, LEVEL1-MATITA.md, and Deducteam/dedukti_set_theory@fa8c95a)
+set -eu
+export LC_ALL=C
+
+if [ "$#" -ne 5 ]; then
+  printf 'usage: sh set-theory.recipe SOURCE_TAR LAMBDAPI DK LEVEL1 NEW_OUTPUT_DIR\n' >&2
+  exit 2
+fi
+recipe_dir=$(dirname "$(realpath "$0")")
+archive=$(realpath "$1")
+lambdapi=$(realpath "$2")
+dk=$(realpath "$3")
+level1=$(realpath "$4")
+archive_q=$(sha256sum <"$archive" | awk '{print $1}')
+test "$archive_q" = 0d3644ef5f2a72c0fac235ee4ab53c800b7eae18e2ac9c8ed7f280cccf86fa5a
+mkdir "$5"
+out=$(realpath "$5")
+mkdir -p "$out/source" "$out/package/Logic/Z"
+tar -xzf "$archive" --strip-components=1 -C "$out/source"
+cp "$out/source/"*.lp "$out/package/Logic/Z/"
+(
+  cd "$out/package"
+  set -- Logic/Z/*.lp
+  test "$#" -eq 20
+  sh "$recipe_dir/level1-lambdapi.recipe" dedukti-set-theory "$out/package" \
+    "$lambdapi" "$dk" "$level1" "$out/export" "$@"
+)
+awk -F '\t' '
+  $3 == "Logic_Z_weak_extensionality.lemmaExt" && $4 == "thm" && $5 == "admitted" { found++ }
+  END { exit found != 1 }
+' "$out/export/attachment/records.tsv"
+printf 'DEDUKTI_SET_THEORY pin=fa8c95a51b5cc3b6d68e1a6ec7a1eea11136858f archive_q=%s premise=GlobalWf\n' "$archive_q"

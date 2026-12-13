@@ -1,0 +1,35 @@
+-- Hex text for Rhizome.Store. No store, SQLite, or FFI.
+-- closure_claim = 0.
+import Lean
+
+namespace Rhizome.Store
+
+def bytesToHex (bs : ByteArray) : String := Id.run do
+  let digits := "0123456789abcdef".toUTF8
+  let mut out := ByteArray.mkEmpty (bs.size * 2)
+  for i in [:bs.size] do
+    let b := bs.get! i
+    out := out.push (digits.get! (b >>> 4).toNat)
+    out := out.push (digits.get! (b &&& 0x0f).toNat)
+  return String.fromUTF8! out
+
+def hexVal? (c : Char) : Option UInt8 :=
+  if '0' ≤ c && c ≤ '9' then some (UInt8.ofNat (c.toNat - '0'.toNat))
+  else if 'a' ≤ c && c ≤ 'f' then some (UInt8.ofNat (10 + c.toNat - 'a'.toNat))
+  else if 'A' ≤ c && c ≤ 'F' then some (UInt8.ofNat (10 + c.toNat - 'A'.toNat))
+  else none
+
+def hexToBytes? (s : String) : Option ByteArray := Id.run do
+  let ascii := s.trim.toUTF8
+  if ascii.size % 2 != 0 then return none
+  let mut out := ByteArray.mkEmpty (ascii.size / 2)
+  for i in [:ascii.size:2] do
+    let some hi := hexVal? (Char.ofNat (ascii.get! i).toNat) | return none
+    let some lo := hexVal? (Char.ofNat (ascii.get! (i + 1)).toNat) | return none
+    out := out.push ((hi <<< 4) ||| lo)
+  return some out
+
+#guard bytesToHex ByteArray.empty == ""
+#guard bytesToHex (ByteArray.mk #[15, 255]) == "0fff"
+
+end Rhizome.Store

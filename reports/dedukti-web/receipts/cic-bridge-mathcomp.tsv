@@ -1,0 +1,13 @@
+field	value
+library_q	186356686ce48885774636267bd83a393376efdcd08c44ff464e7904c341d1f4
+tool_q	ce2813b7bdbba7c255dd0348c25d0a4caeee8d9421177e5d92750eee2475c426
+source	MathComp ssreflect.ssrfun, source constant olift
+source_module_q	8e1b54560a08aa1a7ba5676646c27c1bf71271622d9437c59060d078af515b04
+source_deps_q	706b590303caf0fb016dad1e7570295649291541058f4aa4f9a71c53b53ba7a1
+stream_q	53d64f0ffa0e07f27cffac0c74a55865c4df9eb4b084982890d4a0eb356c4c30
+result	3/3 MathComp-owned olift laws bound to checked targets
+declarations	26 con-leche and 26 Lean4Lean verified declarations
+controls	2/2 wrong-law pairs refused by the constant and law join
+checker_job	coq-b2-ssrfun-kernels3-20261211-113020-62198-20261211-113020-62224
+checker_verdicts_q	5dc20d30a88cd875b3ef16bb70dec5f6836c3efad38dd3c2b096dcf166feb2be
+scope	the generic CIC translator consumes the exported Dedukti module and the dependency table

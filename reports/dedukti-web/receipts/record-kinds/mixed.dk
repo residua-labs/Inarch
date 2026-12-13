@@ -1,0 +1,5 @@
+A : Type.
+a : A.
+def skipped : A := a.
+def kept : A := a.
+thm theorem_record : A := a.

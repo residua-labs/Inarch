@@ -1,0 +1,2 @@
+library_id	files	theory_q	constants	rules	ho_rules	records_total	records_admitted	records_refused	e1_admitted	e1_sample	composed	e1_mutants_refused	refusals	records_table_q
+isabelle	2	a7072f43d36ce47c428ce045f7dce6b1b5501b506598896bc42544e4ba13c555	20	6	0	12	12	0	1	1	1	4/4	none	f849731e8bb0225dd86e22c3548338cbac406cc22c8a83a75994da34da836af3

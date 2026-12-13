@@ -1,0 +1,14 @@
+{
+  "schema": "r15-closure-v3-main-import",
+  "head_of_record": "c5ee1b3cf24b4c0af6332a6890a2068136a97e68",
+  "closure_claim": 1,
+  "pending_store_rows": 9,
+  "counts": {"admission": 1061, "admission_total": 2998, "executable": 546, "executable_total": 2998, "proofs": 113, "proof_total": 113, "e2e": 32900},
+  "proof_readset": {"kind": "static_import_closure_main", "q_kind": "blob", "count": 71, "q": "b726420f908c2e6e1a89cb81a8c7898ea9b844354e5697ab89886686b6f8acab"},
+  "evidence_artifacts": [
+    {"condition": "J1 refusal artifact", "path": "evidence/r15-j1-refusals.json", "q": "541d404da8a56605841777fffadbeb7a9dca9e5afb3156bd511c8ec7b036acbf", "q_kind": "blob", "size": 1847013, "presence": "pending-store"},
+    {"condition": "J1 admission closure", "path": "evidence/incremental-closure.json", "q": "1449d5fb948343e3995f56abd563dc13d2ceac26ac29b84cee353933086575cc", "q_kind": "blob", "size": 166825, "presence": "tree"},
+    {"condition": "J2 executable and J4 end-to-end union", "path": "evidence/r15-executable-union.json", "q": "99eb5d8d811c55f476ecbc7f6ac17c0c45d6d3a1a591639e60a6c3f0002987b3", "q_kind": "blob", "size": 6005931, "presence": "pending-store"},
+    {"condition": "J3 proof gate", "path": "evidence/r15-proof113-gate.json", "q": "3524c86e85f4f26362dc2dfdfec32050f00f2b5e68407f40c766655b1091b247", "q_kind": "blob", "size": 39701, "presence": "tree"}
+  ]
+}

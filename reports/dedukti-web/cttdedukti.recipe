@@ -1,0 +1,51 @@
+#!/bin/sh
+# provenance: ours (searched: DEDUKTI-CLOSE-0, DEDUKTI-WEB-0, CTTDedukti@bb1462f)
+set -eu
+export LC_ALL=C
+
+if [ "$#" -ne 4 ]; then
+  printf 'usage: sh cttdedukti.recipe SOURCE_TAR DK LEVEL1 NEW_OUTPUT_DIR\n' >&2
+  exit 2
+fi
+recipe_dir=$(dirname "$(realpath "$0")")
+archive=$(realpath "$1")
+archive_q=$(sha256sum <"$archive" | awk '{print $1}')
+test "$archive_q" = f6934dc300bfd73e75e39c9d200d6067bb2a855d989dd50f7b48897274c7f16b
+mkdir "$4"
+out=$(realpath "$4")
+mkdir "$out/source"
+tar -xzf "$archive" --strip-components=1 -C "$out/source"
+# Dedukti 2.7 requires an unparenthesized rewrite head. The pinned
+# export groups the left sides of the Sigma and lifted Sigma eta rules.
+# Dedukti 2.7 also needs the domain of the inferred lambda in clift.
+# The two-layer MLTT development through the equivalence and univalence
+# declarations ends at line 374. The subsequent cubical experiments are
+# separate from this attachment.
+awk '
+  NR == 78 {
+    if ($0 != "[i, A, B, e] (pair i A B (p1 i A B e) (p2 i A B e)) --> e.") exit 1
+    $0 = "[i, A, B, e] pair i A B (p1 i A B e) (p2 i A B e) --> e."
+    normalized++
+  }
+  NR == 161 {
+    if ($0 != "[i, A, B, e] (xpair i A B (xp1 i A B e) (xp2 i A B e)) --> e.") exit 1
+    $0 = "[i, A, B, e] xpair i A B (xp1 i A B e) (xp2 i A B e) --> e."
+    normalized++
+  }
+  NR == 228 {
+    if (sub(/\(xa =>/, "(xa : tc i A =>") != 1) exit 1
+    normalized++
+  }
+  NR <= 374 { print }
+  END { if (normalized != 3) exit 1 }
+' "$out/source/ctt.dk" >"$out/ctt.dk"
+mv "$out/ctt.dk" "$out/source/ctt.dk"
+sh "$recipe_dir/level1-attach.recipe" cttdedukti "$out/source" "$2" "$3" "$out/attachment"
+awk -F '\t' '
+  BEGIN { split("refl_id termright termleft IsEquivId EquivId pathToEquiv", required, " ") }
+  $4 == "def" && $5 == "admitted" {
+    for (i in required) if ($3 == "ctt." required[i]) found[i]++
+  }
+  END { for (i in required) if (found[i] != 1) exit 1 }
+' "$out/attachment/records.tsv"
+printf 'DEDUKTI_CTT pin=bb1462f15af01e141654e9284290a05d20e7c21b archive_q=%s source_lines=1-374 premise=GlobalWf\n' "$archive_q"

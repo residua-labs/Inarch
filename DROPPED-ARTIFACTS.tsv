@@ -1,0 +1,3 @@
+path	bytes	sha256	reason
+reports/dk-align/e4b/E4B-FULL-CENSUS.tsv.gz	34265562	e93cdb9a754fd1ae733376c9e383f5b4c4ca791eea1efb6fd32a5c4f2b9c056e	uncompressed size 34265562 over the 5000000-byte cap
+reports/polyproof/coq-d2-dual-admitted-inventory.tsv.gz	14486224	58bff805764de9c55eeecdb92629179b9a987a06995bb83200b67d0a0a66c6f7	uncompressed size 14486224 over the 5000000-byte cap

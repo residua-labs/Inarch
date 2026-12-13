@@ -1,0 +1,12 @@
+field	value
+library_q	5ce4e8dc08342d9f92a144f99902eca765b51245bdae35bb51180f5d77015596
+tool_q	9c0bc31c374fc01c744c11f338819dd88b2c3f388e35d66a53ad95040c1647b7
+source	Holide 36c373f78d66e6f8f5b2d1efe95a1a240ba8c8ad and OpenTheory 7a51b62
+translation_job	graft-hol-bridge-opentheory-law-20261211-031108-59320
+checker_job	graft-hol-bridge-opentheory-law-20261211-031108-59320
+result	47/47 source records, 2/2 E1 witnesses, 3 source theorem bodies
+declarations	182 con-leche and 180 Lean4Lean verified declarations
+controls	both kernels refused the wrong proof for axiom_2Dextensionality.thm_5
+records_q	51247a406b68a64890117cf699a156b382dfb72d3d94efb8d30523bb073ba8f7
+stream_q	afae3612343734df50a0ebd6f41e4c97c4f63779f6140aa828761dd318eca6f9
+premise	GlobalWf

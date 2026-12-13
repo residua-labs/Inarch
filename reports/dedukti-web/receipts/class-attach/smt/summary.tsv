@@ -1,0 +1,2 @@
+library_id	files	theory_q	constants	rules	ho_rules	records_total	records_admitted	records_refused	e1_admitted	e1_sample	composed	e1_mutants_refused	refusals	records_table_q
+L07_verine	20	9b34c22b00e811e03ef83d5cad98de5aadd964355af1cd5cec21a9ae744472b6	18449	7	0	139331	139331	0	24	24	1	4/4	none	dcc100af3825d7b657a4ca88f33e04656507809bff036b1b6b75c9d821fd226e

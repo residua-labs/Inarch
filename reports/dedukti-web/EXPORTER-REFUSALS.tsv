@@ -1,0 +1,6 @@
+row_id	commit_sha	reason	evidence
+E02	e4d9233321e5a8daebf0f3be739c517f221c32ed	unpublished_source	HOLLightToDk ships opentheory/hol.dko without the matching hol.dk source. See LEVEL1-EXPORTERS.md.
+E13	e6986fdfb03ea058b8184eac7ce34b944a6c0d36	checker_surface_at_pin	eo2lp targets Lambdapi 2.5 or later. The check at the 2.3.0 pin uses the surface comparison in LEVEL1-EXPORTERS.md.
+E14	c9ec5e92769ea452acb2225c121cf2e271c8ca53	checker_surface_at_pin	Carcara-LP produces Lambdapi proofs. Its output targets 2.5 or later and cannot be checked at the 2.3.0 pin. See LEVEL1-EXPORTERS.md.
+E22	34ba320519b461d0d5541b14171963acd57ddcc7	checker_surface_at_pin	Leo-III-lambdapi-lib targets Lambdapi 2.5 or later. See the pinned checker comparison in LEVEL1-EXPORTERS.md.
+E25	1bb2318ded2b6d41eb7a040eac40c4e22697a9a4	checker_surface_at_pin	pp2lp targets Lambdapi 2.5 or later. See the pinned checker comparison in LEVEL1-EXPORTERS.md.

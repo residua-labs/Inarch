@@ -1,0 +1,2 @@
+SQLITE_PIN	3.45.1 | 2024-01-30 16:01:20 e876e51a0ed5c5b3126f52e532044363a014bc594cfefa87ffb5b82257ccalt1
+GMAP_10K_OK	root40=c4ad330e6b280b505961584e2c41a1acf83cc0b8c35218c32f2a04b846f2eda0	root32=1f96139c91c5ec2bd5f5e719d0e8e4846b65ac97334270a11ac7b30a66bc47e8	eq_3orders_40=true	eq_3orders_32=true	fold50_eq_fresh=true	diff_skipped=8	nodes_written=463	bytes_written=419179	leaf65_refusal=bad_form:leaf_over_cap	bad_q_refusal=bad_q

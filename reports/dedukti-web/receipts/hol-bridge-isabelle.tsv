@@ -1,0 +1,13 @@
+field	value
+library_q	0696d1c98c2d537f6c1c9f42744f076bd1a6364c3ce2405f266ff292f6261d3e
+tool_q	ff8ce5e8a8bb559b4411fe825c75d67feca3db668e6300fa043b9bcff943ea58
+source	predicativize 3aeccde8a1b388540448a6c8ffd0e4ab5c200730
+translation_job	graft-hol-bridge-translation-r9-20261211-025150-66504
+checker_job	graft-hol-bridge-dual-20261211-025840-32133
+result	12/12 source records, 1/1 E1 witnesses, 12 source theorem bodies
+declarations	64 con-leche and 64 Lean4Lean verified declarations
+controls	both kernels refused the wrong proof for isabelle_sttfa.mp__thm
+records_q	f849731e8bb0225dd86e22c3548338cbac406cc22c8a83a75994da34da836af3
+stream_q	222a447de0a7a15ba3ad2546f300d5a4d85b049cc05f23013ea6200dc107349f
+premise	GlobalWf
+upstream_archive_q	7e08aed3d96d5369af259e04fb2307e073f39f737eac893309a5d715dfd32f8f

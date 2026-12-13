@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Recheck the fixed Step 7 certificate prefix used by the Coq stdlib replay."""
+
+import csv
+import hashlib
+import re
+import subprocess
+import sys
+from collections import Counter
+from pathlib import Path
+
+
+def require(condition, explanation):
+    if not condition:
+        raise SystemExit(f"Coq Step 7 replay: {explanation}")
+
+
+def digest(path):
+    with path.open("rb") as data:
+        return hashlib.file_digest(data, "sha256").hexdigest()
+
+
+def rows(path):
+    with path.open(newline="", encoding="utf-8") as data:
+        for row in csv.DictReader(data, delimiter="\t", quoting=csv.QUOTE_NONE):
+            require(None not in row and None not in row.values(), f"malformed table {path.name}")
+            yield row
+
+
+def kernel_count(log, pattern, label):
+    counts = re.findall(pattern, log.read_text(), re.M)
+    require(len(counts) == 1, f"expected one positive acceptance count for {label}")
+    return int(counts[0])
+
+
+require(len(sys.argv) == 4, "usage: recheck-coq-prefix.recipe STEP7_PREV LINUX_TOOL_DIR NEW_OUTPUT_DIR")
+prefix, tools, output = (Path(arg).resolve() for arg in sys.argv[1:])
+pins = {
+    prefix / "summary.tsv": "5383b425347d2333d351b6fe82083c17ef6a5103211a75a5c51b9a0bb346b29f",
+    prefix / "admitted-targets.tsv": "068747fc96ac0234ac238c1d825c11f6fda8ce3cd878df8cf3735ef51f80f437",
+    prefix / "class-table.tsv": "ff0a5b47e269e84d68f5eb9cd52f0ee1ddfcbfdf7e16e9ad2d9c3f001f2e0302",
+    prefix / "module-table.tsv": "d81aa674a84ae8850cc0a485c28acf4553427a4f20c905d09c03c5068e1ceaa9",
+    prefix / "classes.tsv": "a0022294fccf07c73b5cb48a8df51a0174b3aee6dd6fba918e83bfc94f3ad47d",
+    tools / "con-leche": "d7a494da772ac4e8f22af902737f8efd04c559b46f46bcadfef229d2ac831c34",
+    tools / "run-ndjson-436": "32967447892e727be42353467895683a85303bd35955224dc01b0737fe5c0e29",
+}
+for path, expected in pins.items():
+    require(digest(path) == expected, f"digest mismatch for {path.name}")
+
+modules = list(rows(prefix / "module-table.tsv"))
+stems = {module["module"]: re.sub(r"[._]", "__", module["module"]) for module in modules}
+require(len(modules) == len(stems) == len(set(stems.values())) == 562, "module denominator")
+require([int(module["order"]) for module in modules] == list(range(1, 563)), "module order")
+require(Counter(module["status"] for module in modules) == {
+    "dual_checked": 344, "no_candidates": 201, "coqine_refused": 16, "producer_limit": 1,
+}, "module status partition")
+
+admitted = {}
+for row in rows(prefix / "admitted-targets.tsv"):
+    require(row["module"] in stems, f"unknown module {row['module']}")
+    admitted.setdefault(row["module"], []).append(row)
+classes = Counter(row["module"] for row in rows(prefix / "class-table.tsv"))
+require(classes.keys() <= stems.keys() and sum(classes.values()) == 91557, "source denominator")
+require(sum(map(len, admitted.values())) == 64279, "admitted denominator")
+
+kernels = (
+    ("con-leche", [tools / "con-leche", "--verified", "--jobs=1"],
+     r"^con-leche: accepted ([1-9][0-9]*) declarations \(--verified\)$", "con_leche_log_q"),
+    ("lean4lean", [tools / "run-ndjson-436", "lean4lean"],
+     r"^[^\t\n]+\tlean4lean\taccept\t0\t([1-9][0-9]*)\t-$", "lean4lean_log_q"),
+)
+certificates = []
+for module in modules:
+    name = module["module"]
+    stem = stems[name]
+    directory = prefix / stem
+    source_targets = admitted.get(name, [])
+    snapshot = prefix / "CoqTable" / f"{stem}.olean"
+    require((digest(snapshot) if snapshot.is_file() else "-") == module["snapshot_q"],
+            f"snapshot differs for {name}")
+    source_rows = module["source_rows"]
+    if source_rows == "-":
+        require(module["status"] in {"coqine_refused", "producer_limit"} and classes[name] == 0,
+                f"missing source inventory for {name}")
+        source_rows = "0"
+    require(len(source_targets) == int(module["admitted"]) and
+            classes[name] == int(source_rows) and
+            int(module["unchecked"]) == 0 and
+            classes[name] - len(source_targets) == int(module["named"]),
+            f"source partition differs for {name}")
+    if module["status"] != "dual_checked":
+        require(not source_targets, f"admitted rows without dual check for {name}")
+        continue
+
+    stream = directory / "candidates.ndjson"
+    require(digest(stream) == module["candidates_q"], f"changed candidate stream for {name}")
+    targets = directory / "targets.tsv"
+    keys = ("row", "candidate_target", "target_q")
+    require([tuple(row[key] for key in keys) for row in rows(targets)] ==
+            [tuple(row[key] for key in keys) for row in source_targets],
+            f"admitted targets differ for {name}")
+    require(0 < len(source_targets) == int(module["candidates"]), f"candidate count differs for {name}")
+
+    expected_counts = []
+    for kernel, _, pattern, log_key in kernels:
+        old_log = directory / f"{kernel}.log"
+        require(digest(old_log) == module[log_key], f"changed historical {kernel} log for {name}")
+        expected_counts.append(kernel_count(old_log, pattern, f"historical {name} {kernel}"))
+    certificates.append((module, stem, stream, digest(targets), expected_counts))
+
+output.mkdir()
+logs = output / "logs"
+logs.mkdir()
+ledger = []
+for module, stem, stream, targets_q, expected_counts in certificates:
+    name = module["module"]
+    counts = []
+    for (kernel, command, pattern, _), expected in zip(kernels, expected_counts, strict=True):
+        log = logs / f"{stem}.{kernel}.log"
+        with log.open("wb") as result:
+            check = subprocess.run([*command, stream], stdout=result, stderr=subprocess.STDOUT)
+        require(check.returncode == 0, f"{kernel} refused {name} with code {check.returncode}")
+        count = kernel_count(log, pattern, f"fresh {name} {kernel}")
+        require(count == expected, f"{kernel} acceptance count differs for {name}")
+        counts.append(count)
+    ledger.append((name, module["vo_q"], module["dk_q"], module["candidates_q"],
+                   targets_q, module["snapshot_q"], int(module["admitted"]), *counts))
+
+with (output / "prefix-streams.tsv").open("w", newline="") as report:
+    writer = csv.writer(report, delimiter="\t", lineterminator="\n")
+    writer.writerow(("module", "vo_q", "dk_q", "stream_q", "targets_q", "snapshot_q",
+                     "source_admitted", "con_leche_accepted", "lean4lean_accepted"))
+    writer.writerows(ledger)
+with (output / "prefix-summary.tsv").open("w") as report:
+    print("metric\tvalue", file=report)
+    for name, count in (("modules", len(modules)), ("dual_checked_modules", len(ledger)),
+                        ("source_rows", sum(classes.values())), ("source_admitted", 64279),
+                        ("source_named", 27278), ("source_unchecked", 0)):
+        print(f"{name}\t{count}", file=report)
+print(f"COQ_PREFIX_REPLAY_OK modules={len(ledger)} streams_q={digest(output / 'prefix-streams.tsv')}")

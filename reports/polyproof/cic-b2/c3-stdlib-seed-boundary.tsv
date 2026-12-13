@@ -1,0 +1,16 @@
+artifact_or_metric	value	sha256
+seed_archive	input/step8/seed/seed.tar.zst	867b9975cdb3e9de3765d1c59ab5b8b8eb9d7f2f27c9e9cc5f3a8178ed031345
+summary.tsv	step7-final	5383b425347d2333d351b6fe82083c17ef6a5103211a75a5c51b9a0bb346b29f
+admitted-targets.tsv	step7-final	068747fc96ac0234ac238c1d825c11f6fda8ce3cd878df8cf3735ef51f80f437
+class-table.tsv	step7-final	ff0a5b47e269e84d68f5eb9cd52f0ee1ddfcbfdf7e16e9ad2d9c3f001f2e0302
+module-table.tsv	step7-final	d81aa674a84ae8850cc0a485c28acf4553427a4f20c905d09c03c5068e1ceaa9
+classes.tsv	step7-final	a0022294fccf07c73b5cb48a8df51a0174b3aee6dd6fba918e83bfc94f3ad47d
+modules	562	-
+exported_modules	545	-
+producer_coqine_refused	16	-
+producer_limit	1	-
+declarations_with_rows	91557	-
+declarations_dual_admitted	64279	-
+declarations_named	27278	-
+declarations_unchecked	0	-
+export_modules_first7	562-rows	d70674846228aa572873ac1b0da3eb249c87c0f4b6d4456f83c69d582944148c

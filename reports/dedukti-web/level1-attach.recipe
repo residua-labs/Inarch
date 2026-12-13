@@ -1,0 +1,128 @@
+#!/bin/sh
+# provenance: ours (searched: DEDUKTI-CLOSE-0, LEVEL1-MATITA.md, and level1-kind-samples.recipe)
+set -eu
+export LC_ALL=C
+
+if [ "$#" -ne 5 ]; then
+  printf 'usage: sh level1-attach.recipe LIBRARY_ID EXPORTED_DK_DIR DK LEVEL1 NEW_OUTPUT_DIR\n' >&2
+  exit 2
+fi
+lib_id=$1
+input=$(realpath "$2")
+dk=$(realpath "$3")
+level1=$(realpath "$4")
+case "$lib_id" in
+  ''|*[!A-Za-z0-9_-]*) printf 'invalid_library_id:%s\n' "$lib_id" >&2; exit 2 ;;
+esac
+
+mkdir "$5"
+out=$(realpath "$5")
+mkdir "$out/input" "$out/logs"
+for source in "$input/"*.dk; do
+  if [ ! -f "$source" ]; then
+    printf 'no_exported_modules:%s\n' "$input" >&2
+    exit 2
+  fi
+  name=${source##*/}
+  case "$name" in
+    -*|*[!A-Za-z0-9_.-]*) printf 'invalid_module_filename:%s\n' "$name" >&2; exit 2 ;;
+  esac
+  cp "$source" "$out/input/$name"
+done
+
+(
+  cd "$out/input"
+  set -- *.dk
+  sha256sum -- "$@" >"$out/modules.sha256"
+  printf '%s\n' "$@" | sort >"$out/modules.list"
+  order=$("$dk" dep -s -- "$@")
+  set -f
+  set -- $order
+  printf '%s\n' "$@" | sort >"$out/dependency-order.list"
+  if ! cmp -s "$out/modules.list" "$out/dependency-order.list"; then
+    printf 'dependency_order_module_set_mismatch\n' >&2
+    exit 1
+  fi
+  if ! "$dk" check -e -q "$@" >"$out/logs/dk.log" 2>&1; then
+    cat "$out/logs/dk.log" >&2
+    exit 1
+  fi
+  sha256sum -c "$out/modules.sha256" >"$out/logs/input-verification.log"
+)
+library_q=$(sha256sum <"$out/modules.sha256" | awk '{print $1}')
+printf '%s  %s\n' \
+  "$(sha256sum <"$dk" | awk '{print $1}')" dk \
+  "$(sha256sum <"$level1" | awk '{print $1}')" level1 \
+  "$(sha256sum <"$0" | awk '{print $1}')" level1-attach.recipe >"$out/tools.sha256"
+tool_q=$(sha256sum <"$out/tools.sha256" | awk '{print $1}')
+if ! "$level1" --lib-id "$lib_id" --input-dir "$out/input" \
+  --out-records "$out/records.tsv" --out-summary "$out/summary.tsv" \
+  --out-witnesses "$out/witnesses.tsv" --mutants-dir "$out/mutants" >"$out/logs/e1.log" 2>&1; then
+  cat "$out/logs/e1.log" >&2
+  exit 1
+fi
+cat "$out/logs/e1.log"
+
+records_q=$(sha256sum <"$out/records.tsv" | awk '{print $1}')
+awk -F '\t' -v lib_id="$lib_id" -v records_q="$records_q" '
+  NR == FNR {
+    if (FNR == 1) next
+    if (NF != 10 || $1 != lib_id || $5 != "admitted" || ($4 != "def" && $4 != "thm")) exit 1
+    if ($3 in admitted) exit 1
+    admitted[$3] = $4 FS $6 FS $7 FS $8
+    kinds[$4]++
+    records++
+    if (theory_q != "" && $6 != theory_q) exit 1
+    theory_q = $6
+    next
+  }
+  FNR == 1 { next }
+  FILENAME == ARGV[2] {
+    if (NF != 7 || $1 != lib_id || length($7) != 64 || $7 !~ /^[0-9a-f]+$/) exit 1
+    if ($2 in witnessed || ($3 FS $4 FS $5 FS $6) != admitted[$2]) exit 1
+    witnessed[$2] = 1
+    samples[$3]++
+    witnesses++
+    next
+  }
+  FILENAME == ARGV[3] {
+    if (NF != 15 || $1 != lib_id || $3 != theory_q || $7 != records || $8 != records || $9 != 0 ||
+        $10 != witnesses || $11 != witnesses || $12 != 1 || $13 != "4/4" || $14 != "none" ||
+        $15 != records_q) exit 1
+    summaries++
+  }
+  END {
+    for (kind in kinds) if (!(kind in samples)) exit 1
+    if (witnesses == 0 || summaries != 1) exit 1
+    printf "DEDUKTI_ATTACH_WITNESSES defs=%d thms=%d\n", samples["def"], samples["thm"]
+  }
+' "$out/records.tsv" "$out/witnesses.tsv" "$out/summary.tsv"
+
+(
+  cd "$out/mutants"
+  if ! "$dk" check -q positive_control.dk >"$out/logs/positive_control.log" 2>&1; then
+    cat "$out/logs/positive_control.log" >&2
+    exit 1
+  fi
+  reject() {
+    if "$dk" check -q "$1.dk" >"$out/logs/$1.log" 2>&1; then
+      printf 'dedukti_checker_admitted_mutant:%s\n' "$1" >&2
+      return 1
+    fi
+    if ! grep -E "ERROR CODE:($2)\]" "$out/logs/$1.log"; then
+      cat "$out/logs/$1.log" >&2
+      return 1
+    fi
+  }
+  reject wrong_proof '10[0-8]'
+  reject wrong_statement '10[0-8]'
+  reject missing_premise 306
+  reject ill_typed_app '10[0-8]'
+)
+(
+  cd "$out"
+  sha256sum -- records.tsv summary.tsv witnesses.tsv >result.sha256
+  cat result.sha256
+)
+printf 'DEDUKTI_ATTACH id=%s library_q=%s tool_q=%s e0=ok e0_mutants=4/4 e1_mutants=4/4 premise=GlobalWf\n' \
+  "$lib_id" "$library_q" "$tool_q"

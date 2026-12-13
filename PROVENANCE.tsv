@@ -1,0 +1,32 @@
+path_prefix	upstream_repository	upstream_commit	license_spdx	usage	evidence	license_file
+semantics/Js/	https://github.com/kaist-plrg/esmeta	e7f40a8742725884f3bdb31ad17bd70efedfa71f	BSD-3-Clause	derived-data (IR and type model extracted by ESMeta)	provenance headers of semantics/Js/EsmetaIR*; reports/import-js	esmeta-LICENSE.md
+semantics/Js/	https://github.com/tc39/ecma262	0248456c758431e4bb8e5d26333ff1865123c9cd	LicenseRef-Ecma-TC39-policy	derived-data (ECMA-262 algorithm steps carried by the ESMeta IR; the commit is ESMeta's pinned submodule)	ESMeta e7f40a87 .gitmodules	ecma262-LICENSE.md
+proofs/polyproof/HolSample/	https://github.com/jrh13/hol-light	72b2b702eadbe10551015a018b0d37bbc90ced26	LicenseRef-HOL-Light	derived-data (library slices exported from HOL Light)	reports/dedukti-web/reproduction/README.md pins hol-light 72b2b702	hol-light-LICENSE
+proofs/polyproof/HolSample/	https://github.com/Deducteam/hol2dk	7f0da9630ea948628f9c5f49829d18df6a7073ee	CECILL-2.1	derived-data (exported with hol2dk)	proofs/polyproof/HolTypeDefinition.ml header	hol2dk-LICENSE.txt
+proofs/polyproof/HolTypeDefinition.ml	https://github.com/Deducteam/hol2dk	7f0da9630ea948628f9c5f49829d18df6a7073ee	CECILL-2.1	derived-code (built on the hol2dk export)	provenance header	hol2dk-LICENSE.txt
+proofs/polyproof/HolAxiomProjection.ml	https://github.com/Deducteam/hol2dk	7f0da9630ea948628f9c5f49829d18df6a7073ee	CECILL-2.1	derived-code (built on the hol2dk export)	provenance header	hol2dk-LICENSE.txt
+proofs/polyproof/HolAxiomTerminalClasses.ml	https://github.com/Deducteam/hol2dk	7f0da9630ea948628f9c5f49829d18df6a7073ee	CECILL-2.1	derived-code (built on the hol2dk export)	provenance header	hol2dk-LICENSE.txt
+proofs/polyproof/HolCone.ml	https://github.com/Deducteam/hol2dk	7f0da9630ea948628f9c5f49829d18df6a7073ee	CECILL-2.1	derived-code (indexed export with hol2dk)	header comment	hol2dk-LICENSE.txt
+proofs/polyproof/DeduktiHolRewriteShapes.lean	https://github.com/Deducteam/hol2dk	7f0da9630ea948628f9c5f49829d18df6a7073ee	CECILL-2.1	derived-code (over the pinned hol2dk export)	provenance header	hol2dk-LICENSE.txt
+semantics/Rsx/ToDedukti/	https://github.com/Deducteam/lean2dk	471208f18c29420e25750503648469fc95d2ac8f	Apache-2.0	ported-code	provenance headers of Prelude.lean, Trans.lean, Types.lean	lean2dk-LICENSE
+reports/dedukti-web/Level1.lean	https://github.com/Deducteam/dedukti	d73a00d04766a7b0ed44f8c00834eb908662a50e	CeCILL-B	ported-code (kernel/reduction.ml and kernel/matching.ml)	provenance header	dedukti-LICENSE
+semantics/Rsx/FromDedukti/CoqE1/Decode.lean	https://github.com/Deducteam/CoqInE	4883327df0d8bd43a3a5b2752f0752be3c650a00	LGPL-2.1	interface (reads the CoqInE export format; no CoqInE source ships)	provenance header	coqine-LICENSE
+reports/polyproof/coq-e2b-export.recipe	https://github.com/Deducteam/CoqInE	4883327df0d8bd43a3a5b2752f0752be3c650a00	LGPL-2.1	interface (recipe that runs the pinned CoqInE; the archive is a pinned build input)	provenance header; BUILD-INPUTS.tsv	coqine-LICENSE
+reports/polyproof/COQ-E3-mathcomp-export.recipe	https://github.com/Deducteam/CoqInE	4883327df0d8bd43a3a5b2752f0752be3c650a00	LGPL-2.1	interface (recipe that runs the pinned CoqInE; the archive and patches are pinned build inputs)	provenance header; BUILD-INPUTS.tsv	coqine-LICENSE
+reports/dedukti-web/COQ-E3-mathcomp-export-sealing-cast.recipe	https://github.com/Deducteam/CoqInE	4883327df0d8bd43a3a5b2752f0752be3c650a00	LGPL-2.1	interface (recipe that runs the pinned CoqInE; the archive and patch are pinned build inputs)	provenance header; BUILD-INPUTS.tsv	coqine-LICENSE
+semantics/Rsx/FromDedukti/CoqE1/Axioms.lean	https://github.com/coq/coq	b35c06c3ab3ed4911311b4a9428a749658d3eff1	LGPL-2.1	ported-statements (theories/Logic/ClassicalFacts.v, ChoiceFacts.v at V8.16.1)	provenance header	coq-LICENSE
+semantics/Rsx/FromDedukti/CoqE1/	https://github.com/leanprover/lean4	611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9	Apache-2.0	ported-code (Lean v4.36.0 Meta, Elab and Replay sources named in each header)	provenance headers	lean4-LICENSE
+proofs/independent/Lean4LeanNdjson.lean	https://github.com/leanprover/lean4	410fab7284703f41660ca2454218dcca9b2ec896	Apache-2.0	linked-library and ported-code (v4.14.0)	reports/rcic-l1b/RunNdjson414.lean header	lean4-LICENSE
+proofs/independent/Lean4LeanNdjson.lean	https://github.com/digama0/lean4lean	23fd0341e823a332ce5df21a1897c8afcbf34471	Apache-2.0	linked-library (the checker it drives; pinned build input)	BUILD-INPUTS.tsv	lean4lean-LICENSE
+reports/rcic-l1b/RunNdjson414.lean	https://github.com/leanprover/lean4	410fab7284703f41660ca2454218dcca9b2ec896	Apache-2.0	ported-code (leanprover/lean4@v4.14.0)	provenance header	lean4-LICENSE
+rsdc/elab/oracle/lean4export/Export.rsd	https://github.com/leanprover/lean4	410fab7284703f41660ca2454218dcca9b2ec896	Apache-2.0	ported-code (Lean 4.14 Environment export)	release/PROVENANCE.tsv row rsdc/elab	lean4-LICENSE
+proofs/rsd-proofs/LiexportMain.rsd	https://github.com/leanprover/lean4	410fab7284703f41660ca2454218dcca9b2ec896	Apache-2.0	linked-library (stock Lean 4.14 Lean.Util)	imports	lean4-LICENSE
+reports/rcic-diff/tools/LiexportToJson.lean	https://github.com/leanprover/lean4	410fab7284703f41660ca2454218dcca9b2ec896	Apache-2.0	linked-library (stock Lean 4.14 export format)	header comment	lean4-LICENSE
+bench/cedar-perf/	https://github.com/cedar-policy/cedar-spec	86da7cb18be25e0fbcd5ce6e976970a2c1d24ff8	Apache-2.0	ported-code (Cedar engine sources)	release/PROVENANCE.tsv rows policy/*	cedar-spec-LICENSE
+hyper/	-	-	Apache-2.0	first-party	this project	
+lib/	-	-	Apache-2.0	first-party	this project	
+tools/	-	-	Apache-2.0	first-party	this project	
+semantics/Rsx/	-	-	Apache-2.0	first-party	this project	
+reports/	-	-	Apache-2.0	first-party	measurements, receipts, recipes and inventories of third-party identifiers recorded by this project; sources pinned in reports/dedukti-web/CENSUS.tsv	
+proofs/	-	-	Apache-2.0	first-party	this project	
+rsdc/	-	-	Apache-2.0	first-party	this project	

@@ -1,0 +1,84 @@
+#!/bin/bash
+set -euo pipefail
+export LC_ALL=C
+ulimit -s 262144
+
+stage=$(realpath "$(dirname "$0")")
+out=$(realpath -m out/graft-d2-kernel)
+build="$out/build"
+receipt="$out/receipt"
+mkdir -p "$build/Lib/Trellis" "$receipt"
+(cd "$stage" && sha256sum --strict -c inputs.sha256)
+export LEAN_SYSROOT="${GRAFT_D2_LEAN:?pass the pinned Lean sysroot}"
+mathlib="${GRAFT_D2_MATHLIB:?pass the pinned Mathlib module root}"
+census_provider="${GRAFT_D2_CENSUS_PROVIDER:?pass the pinned E3 CoqTable root}"
+lean="$LEAN_SYSROOT/bin/lean"
+export LEAN_ABORT_ON_PANIC=1
+"$lean" --version
+
+cat lib/Word32.rsd > "$build/Lib/Word32.lean"
+{ printf 'import Lib.Word32\n'; cat lib/Word64.rsd; } > "$build/Lib/Word64.lean"
+{ printf 'import Lib.Word32\nimport Lib.Word64\n'; cat lib/Sha256.rsd; } > "$build/Lib/Sha256.lean"
+{ printf 'import Lib.Sha256\n'; cat "$stage/source/store.rsd"; } > "$build/Lib/Trellis/Store.lean"
+{
+  printf 'import Lean\nimport Lib.Trellis.Store\nopen Lean Meta\nnamespace Rsx.FromDedukti.Align.RunCoqE3\n'
+  sed -n '/^def utf8Bytes /,/^private structure Row /{ /^private structure Row /d; p; }' "$stage/source/RunAlignCoqE3.lean"
+  printf '\nend Rsx.FromDedukti.Align.RunCoqE3\n'
+} > "$build/GraftCoqStatementKey.lean"
+cp rsdc/elab/oracle/lean4export/Export.rsd "$build/GraftCoqExport.lean"
+export LEAN_PATH="$build"
+for mod in Lib/Word32 Lib/Word64 Lib/Sha256 Lib/Trellis/Store GraftCoqStatementKey GraftCoqExport; do
+  "$lean" --root="$build" -o "$build/$mod.olean" "$build/$mod.lean"
+done
+
+if test -f input/step12/linux/con-leche.aa; then
+  mkdir -p "$out/tools"
+  for tool in con-leche run-ndjson-436; do
+    cat input/step12/linux/"$tool".a? > "$out/tools/$tool"
+    chmod +x "$out/tools/$tool"
+  done
+else
+  sh reports/polyproof/coq-input-store.recipe linux step12 "$out/tools"
+fi
+(
+  cd "$out/tools"
+  sha256sum --strict -c - <<'DIGESTS'
+d7a494da772ac4e8f22af902737f8efd04c559b46f46bcadfef229d2ac831c34  con-leche
+32967447892e727be42353467895683a85303bd35955224dc01b0737fe5c0e29  run-ndjson-436
+DIGESTS
+)
+for group in "$@"; do
+  case "$group" in
+    census)
+      provider=$census_provider
+      count=7609
+      ;;
+    complement)
+      provider="$out/provider"
+      mkdir "$provider"
+      zstd -dc "$stage/complement/provider.tar.zst" | tar -xf - -C "$provider"
+      count=11277
+      ;;
+    *) printf 'unknown E3 group %s\n' "$group" >&2; exit 2 ;;
+  esac
+  rules="$out/$group/rules"
+  checked="$receipt/$group"
+  mkdir -p "$rules" "$checked"
+  export LEAN_PATH="$rules:$mathlib:$provider:$build"
+  for mod in TransferCore TransferMeta CoqRulesE3; do
+    cp "$stage/source/$mod.lean" "$rules/"
+    "$lean" --root="$rules" -o "$rules/$mod.olean" "$rules/$mod.lean" >> "$checked/rules.log" 2>&1
+  done
+  export LEAN_PATH="$stage/$group/l436:$LEAN_PATH"
+  stream="$out/$group/transfers.ndjson"
+  "$lean" --run "$stage/CheckCoqTransfers.lean" "$stage/$group/e3.tsv" "$count" "$stream" "$checked/roots.tsv" \
+    > "$checked/export.log" 2>&1 || { cat "$checked/export.log"; exit 1; }
+  cat "$checked/export.log"
+  (cd "$out/$group" && sha256sum transfers.ndjson) > "$checked/stream.sha256"
+  "$out/tools/con-leche" --verified --jobs=1 "$stream" > "$checked/con-leche.log" 2>&1 ||
+    { tail -30 "$checked/con-leche.log"; exit 1; }
+  "$out/tools/run-ndjson-436" lean4lean "$stream" > "$checked/lean4lean.log" 2>&1 ||
+    { tail -30 "$checked/lean4lean.log"; exit 1; }
+  printf 'group\tcount\tcon_leche_rc\tlean4lean_rc\n%s\t%s\t0\t0\n' "$group" "$count" > "$checked/check.tsv"
+  printf 'COQ_TRANSFER_DUAL_OK group=%s rows=%s\n' "$group" "$count"
+done

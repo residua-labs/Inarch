@@ -1,0 +1,2 @@
+library_id	files	theory_q	constants	rules	ho_rules	records_total	records_admitted	records_refused	e1_admitted	e1_sample	composed	e1_mutants_refused	refusals	records_table_q
+mixed	1	37f15f8524661c10cef1315945a6b675bd5cd53557ced249e68485a1a2ebc582	2	0	0	3	2	1	2	2	1	4/4	synthetic_checker_refusal:mixed.skipped	f8b6431b84091e70c948386cc77b95b5ef8d9f6ca5b4b93080f9f4b20028246b

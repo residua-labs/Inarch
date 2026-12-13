@@ -1,0 +1,79 @@
+--- Level1.lean
++++ Level1.lean
+@@ -1140,7 +1140,8 @@
+
+ def elabRule (modName : String) (localDecls : Std.HashSet String)
+     (sigTypes : Std.HashMap String Rsx.FromDedukti.Layer.Term) (peelNorm : PeelFn)
+-    (ctx : List (String × Option Term)) (lhs rhs : Term) : ElabM Rule := do
++    (ctx : List (String × Option Term)) (lhs rhs : Term)
++    (observe : Option (Rsx.FromDedukti.Layer.Context → Rule → IO Unit) := none) : ElabM Rule := do
+   let explicitNames := ctx.map (fun (n, _) => some n)
+   let (lhsFresh, _, wilds) := freshenWildcards explicitNames 0 lhs
+   let mut scope : Scope := Scope.empty
+@@ -1153,13 +1154,24 @@
+     scope := scope.push (some bname) domL
+   let lhsL ← elabTerm modName localDecls sigTypes peelNorm scope none lhsFresh
+   let (rhsExp, scopeRhs) ←
+-    if hasUntypedLam rhs then
++    if hasUntypedLam rhs || observe.isSome then
+       let (expOpt, patMap) ← inferRuleLhsAndPatTypes sigTypes peelNorm scope.depth lhsL scope.patTypes
+       pure (expOpt, { scope with patTypes := patMap })
+     else
+       pure (none, scope)
+   let rhsL ← elabTerm modName localDecls sigTypes peelNorm scopeRhs rhsExp rhs
+-  return ⟨scope.depth, lhsL, rhsL⟩
++  let rule : Rule := ⟨scope.depth, lhsL, rhsL⟩
++  if let some observe := observe then
++    let mut context : Rsx.FromDedukti.Layer.Context := []
++    for level in [0:scope.depth] do
++      let idx := scope.depth - level - 1
++      let some ty := scopeRhs.typeAtIdx idx | throw s!"unknown_rule_variable_type:{idx}"
++      let extra := idx + 1
++      if (List.range extra).any (ty.occursFree ·) then
++        throw s!"rule_variable_depends_on_later_binder:{idx}"
++      context := ty.rename (· - extra) :: context
++    MonadLift.monadLift (observe context rule)
++  return rule
+
+ /-! ## Constant collection and term size / HO-pattern detection -/
+
+@@ -1819,7 +1831,12 @@
+       acc := acc.push e.path
+   return acc.qsort (fun a b => a.toString < b.toString)
+
+-def runPipeline (cfg : Config) : IO UInt32 := do
++structure LayerObserver where
++  declaration : String → Bool → Rsx.FromDedukti.Layer.Term →
++    Option Rsx.FromDedukti.Layer.Term → IO Unit
++  rewrite : Rsx.FromDedukti.Layer.Context → Rule → IO Unit
++
++def runPipeline (cfg : Config) (observe : Option LayerObserver := none) : IO UInt32 := do
+   let t0Ms ← IO.monoMsNow
+   let files ← listDkFiles cfg.inputDir
+   if files.isEmpty then
+@@ -1997,6 +2014,7 @@
+               let missing := used.toList.filter (fun c => !declaredAll.contains c)
+               if !missing.isEmpty then
+                 refusals := refusals.push s!"missing_premise:{qname}:{missing.head!}"
++              if let some observer := observe then observer.declaration qname isThm tyL none
+               sigTypes := sigTypes.insert qname tyL
+               declaredAll := declaredAll.insert qname
+               let entry := Entry.constant qname tyL
+@@ -2031,6 +2049,7 @@
+             let missing := used.toList.filter (fun c => !declaredAll.contains c)
+             if !missing.isEmpty then
+               refusals := refusals.push s!"missing_premise:{qname}:{missing.head!}"
++            if let some observer := observe then observer.declaration qname isThm stmtL (some proofL)
+             let prems := (used.toList.filter (fun c => !baseConsts.contains c)).mergeSort (· < ·)
+             let sQ := termQ stmtL
+             let pQ := termQ proofL
+@@ -2072,7 +2091,8 @@
+               baseTheory := (if isThm then [cEntry] else [dEntry, cEntry]) ++ baseTheory
+               baseConsts := baseConsts.insert qname
+       | .rule ctx lhs rhs =>
+-        match ← (elabRule parsedModName localDecls sigTypes peelNorm ctx lhs rhs).run with
++        match ← (elabRule parsedModName localDecls sigTypes peelNorm ctx lhs rhs
++            (observe.map (·.rewrite))).run with
+         | .error "wall_exceeded" => refusals := refusals.push s!"e1_wall:{parsedModName}.rule"
+         | .error e => refusals := refusals.push s!"elab_rule:{parsedModName}:{e}"
+         | .ok rL =>

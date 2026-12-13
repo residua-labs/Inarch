@@ -1,0 +1,48 @@
+#!/bin/sh
+# provenance: COQ-RSX-0 E2b3 via reports/polyproof/coq-e2b-build.recipe, compiled with Lean 4.36
+set -eu
+build=${1:?pass a build directory}
+target=${2:-stdlib}
+case "$target" in sample|stdlib) ;; *) exit 2 ;; esac
+export ELAN_TOOLCHAIN=leanprover/lean4:v4.36.0
+export LEAN_PATH="$build"
+
+mkdir -p "$build/Lib/Trellis"
+dk=semantics/Rsx/FromDedukti
+cp "$dk/Reader.lean" "$dk/batch/ByteReader.lean" "$dk"/CoqE1/*.lean "$build/"
+cp rsdc/elab/oracle/lean4export/Export.rsd "$build/CoqE1Export.lean"
+cat lib/Word32.rsd lib/Word64.rsd lib/Sha256.rsd > "$build/Lib/Sha256.lean"
+{ echo 'import Lib.Sha256'; sed -e 's/text\.data/text.toList/g' -e 's/"0123456789abcdef"\.data/"0123456789abcdef".toList/g' lib/trellis/store.rsd; } > "$build/Lib/Trellis/Store.lean"
+
+if [ "$target" = stdlib ]; then
+  patch -s "$build/ByteReader.lean" < reports/polyproof/coq-e2b-byte-reader.patch
+  sed -e 's/let mut msg := ByteArray.mkEmpty total/let mut msg : ByteArray := ⟨Array.emptyWithCapacity total⟩/' \
+      -e 's/mkArray 64 0/Array.replicate 64 0/' "$dk/batch/Sha256.lean" > "$build/Sha256.lean"
+  sed '/^unsafe def main /,$d' "$build/Driver.lean" > "$build/CoqTranslation.lean"
+  extra=''
+  if test -f "$build/Axioms.lean"; then
+    extra='Axioms'
+  fi
+  sources="Reader ByteReader Decode CoqE1Export FixCalls FixSubterm Fix FixMatch Nested Lower $extra Sha256 Lib/Sha256 Lib/Trellis/Store CoqTranslation TargetRecord NestedImage Stdlib"
+  binary=coq-stdlib
+else
+  extra=''
+  if test -f "$build/Axioms.lean"; then
+    extra='Axioms'
+  fi
+  sources="Reader ByteReader Decode CoqE1Export FixCalls FixSubterm Fix FixMatch Nested Lower $extra Driver"
+  binary=coq-translate
+fi
+set --
+for source in $sources; do
+  lean --root="$build" -o "$build/$source.olean" -c "$build/$source.c" "$build/$source.lean"
+  set -- "$@" "$build/$source.c"
+done
+case $(uname -s) in
+  Darwin) set -- "$@" -Wl,-stack_size,0x20000000 ;;
+  # Linux hides externs from dlsym unless the executable exports them.
+  Linux) set -- "$@" -rdynamic ;;
+esac
+leanc -O2 -o "$build/$binary" "$@"
+lean --version
+sha256sum "$build/$binary" "$build"/*.lean

@@ -1,0 +1,252 @@
+#!/bin/sh
+# provenance: ASSIGN-tree-slim-1 unit 2; Q-FORMAT 1 blob identity from hyper/rhizome/store/GraphStore.rsd
+# Materialize input/ objects named by input/MANIFEST.tsv. The manifest q is
+# SHA-256("blob <size>\0" ++ bytes); object files are read only after that q
+# and size are verified. Store lookup order: TREE_SLIM_OBJECTS,
+# LAND_GRAPH_OBJECTS, the landing object store, then remote-run's landing
+# object cache. The last two are host stores; no bytes are fetched or guessed.
+set -eu
+export LC_ALL=C
+
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+
+manifest=${TREE_SLIM_MANIFEST:-${TREE_SLIM_INPUT_MANIFEST:-input/MANIFEST.tsv}}
+label=${TREE_SLIM_LABEL:-INPUT_STORE}
+errprefix=${TREE_SLIM_ERROR_PREFIX:-input_store}
+tab=$(printf '\t')
+test -f "$manifest" || fail "${errprefix}_manifest_missing path=$manifest"
+
+sha256_stream() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum | awk '{print $1}'
+  else
+    shasum -a 256 | awk '{print $1}'
+  fi
+}
+
+q_of_file() {
+  qf_file=$1
+  qf_size=$(wc -c < "$qf_file" | tr -d ' ')
+  { printf 'blob %s\0' "$qf_size"; cat "$qf_file"; } | sha256_stream
+}
+
+row_for() {
+  rf_wanted=$1
+  awk -F '\t' -v wanted="$rf_wanted" '
+    $1 == wanted { print $2 "\t" $3; found=1; exit }
+    END { if (!found) exit 1 }
+  ' "$manifest"
+}
+
+object_file() {
+  of_q=$1
+  of_q2=$(printf '%s' "$of_q" | cut -c1-2)
+  for of_root in \
+    ${TREE_SLIM_OBJECTS-} \
+    ${LAND_GRAPH_OBJECTS-} \
+    "$HOME/.residua-rhizome/graph-store-v1.sqlite.landing-objects" \
+    "$HOME/.residua-remote-run/landing-objects"
+  do
+    test -n "$of_root" || continue
+    of_candidate=$of_root/blob/$of_q2/$of_q
+    if test -f "$of_candidate"; then
+      printf '%s\n' "$of_candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+verify_object() {
+  vo_object=$1 vo_q=$2 vo_size=$3
+  vo_actual=$(wc -c < "$vo_object" | tr -d ' ')
+  test "$vo_actual" = "$vo_size" || fail "${errprefix}_size path=$vo_object expected=$vo_size actual=$vo_actual"
+  vo_digest=$(q_of_file "$vo_object")
+  test "$vo_digest" = "$vo_q" || fail "${errprefix}_q path=$vo_object expected=$vo_q actual=$vo_digest"
+}
+
+place_file() {
+  pf_source=$1 pf_dest=$2
+  pf_parent=$(dirname "$pf_dest")
+  mkdir -p "$pf_parent"
+  pf_tmp=$pf_dest.tmp.$$
+  rm -f "$pf_tmp"
+  cp "$pf_source" "$pf_tmp"
+  mv "$pf_tmp" "$pf_dest"
+}
+
+materialize_file() {
+  mf_path=$1 mf_dest=$2
+  mf_row=$(row_for "$mf_path") || fail "${errprefix}_manifest_row_missing path=$mf_path"
+  mf_q=${mf_row%%$tab*}
+  mf_size=${mf_row##*$tab}
+  mf_object=$(object_file "$mf_q") || fail "${errprefix}_object_missing path=$mf_path q=$mf_q"
+  verify_object "$mf_object" "$mf_q" "$mf_size"
+  place_file "$mf_object" "$mf_dest"
+}
+
+valid_q() {
+  case $1 in
+    *[!0-9a-f]*|"") return 1 ;;
+  esac
+  test ${#1} -eq 64
+}
+
+materialize_object() {
+  mo_q=$1 mo_dest=$2
+  valid_q "$mo_q" || fail "${errprefix}_object_q_invalid q=$mo_q"
+  mo_object=$(object_file "$mo_q") || fail "${errprefix}_object_missing q=$mo_q"
+  mo_size=$(wc -c < "$mo_object" | tr -d ' ')
+  mo_digest=$(q_of_file "$mo_object")
+  test "$mo_digest" = "$mo_q" || fail "${errprefix}_object_q path=$mo_object expected=$mo_q actual=$mo_digest"
+  place_file "$mo_object" "$mo_dest"
+  printf '%s_OBJECT q=%s bytes=%s\n' "$label" "$mo_q" "$mo_size"
+}
+
+append_file() {
+  af_path=$1 af_dest=$2
+  af_row=$(row_for "$af_path") || fail "${errprefix}_manifest_row_missing path=$af_path"
+  af_q=${af_row%%$tab*}
+  af_size=${af_row##*$tab}
+  af_object=$(object_file "$af_q") || fail "${errprefix}_object_missing path=$af_path q=$af_q"
+  verify_object "$af_object" "$af_q" "$af_size"
+  cat "$af_object" >> "$af_dest"
+}
+
+materialize_concat() {
+  mc_prefix=$1 mc_dest=$2
+  mc_parent=$(dirname "$mc_dest")
+  mkdir -p "$mc_parent"
+  mc_tmp=$mc_dest.tmp.$$
+  rm -f "$mc_tmp"
+  : > "$mc_tmp"
+  mc_seen=0
+  mc_missing=0
+  for mc_suffix in aa ab ac ad ae af ag ah ai aj ak al am an ao ap aq ar as at au av aw ax ay az; do
+    mc_part=$mc_prefix.$mc_suffix
+    if row_for "$mc_part" >/dev/null 2>&1; then
+      test "$mc_missing" = 0 || { rm -f "$mc_tmp"; fail "${errprefix}_split_gap prefix=$mc_prefix suffix=$mc_suffix"; }
+      mc_seen=1
+      append_file "$mc_part" "$mc_tmp"
+    else
+      mc_missing=1
+    fi
+  done
+  test "$mc_seen" = 1 || { rm -f "$mc_tmp"; fail "${errprefix}_split_missing prefix=$mc_prefix"; }
+  mv "$mc_tmp" "$mc_dest"
+}
+
+raw_sha256_file() {
+  sha256_stream < "$1"
+}
+
+materialize_linux() {
+  ml_step=$1 ml_dest=$2
+  mkdir -p "$ml_dest"
+  materialize_concat "input/$ml_step/linux/coq-stdlib" "$ml_dest/coq-stdlib"
+  materialize_concat "input/$ml_step/linux/run-ndjson-436" "$ml_dest/run-ndjson-436"
+  materialize_concat "input/$ml_step/linux/con-leche" "$ml_dest/con-leche"
+  materialize_file "input/$ml_step/linux/sha256" "$ml_dest/sha256"
+  chmod +x "$ml_dest/coq-stdlib" "$ml_dest/run-ndjson-436" "$ml_dest/con-leche"
+  for ml_name in coq-stdlib run-ndjson-436 con-leche; do
+    ml_expected=$(awk -v name="$ml_name" '$2 == name {print $1}' "$ml_dest/sha256")
+    test -n "$ml_expected" || fail "${errprefix}_sha_row_missing step=$ml_step name=$ml_name"
+    ml_actual=$(raw_sha256_file "$ml_dest/$ml_name")
+    test "$ml_actual" = "$ml_expected" || fail "${errprefix}_linux_q step=$ml_step name=$ml_name expected=$ml_expected actual=$ml_actual"
+  done
+}
+
+
+install_all() {
+  ia_root=$1
+  ia_count=0
+  ia_bytes=0
+  ia_present=0
+  while IFS=$tab read -r ia_path ia_q ia_size; do
+    case $ia_path in ''|path) continue;; esac
+    test -f "$ia_path" || fail "${errprefix}_install_source_missing path=$ia_path"
+    ia_digest=$(q_of_file "$ia_path")
+    test "$ia_digest" = "$ia_q" || fail "${errprefix}_install_q path=$ia_path expected=$ia_q actual=$ia_digest"
+    ia_q2=$(printf '%s' "$ia_q" | cut -c1-2)
+    ia_dest=$ia_root/blob/$ia_q2/$ia_q
+    if test -f "$ia_dest"; then
+      verify_object "$ia_dest" "$ia_q" "$ia_size"
+      ia_present=$((ia_present + 1))
+    else
+      mkdir -p "$ia_root/blob/$ia_q2"
+      ia_tmp=$ia_dest.tmp.$$
+      rm -f "$ia_tmp"
+      if ln "$ia_path" "$ia_tmp" 2>/dev/null; then
+        :
+      else
+        cp "$ia_path" "$ia_tmp"
+      fi
+      mv "$ia_tmp" "$ia_dest"
+    fi
+    ia_count=$((ia_count + 1))
+    ia_bytes=$((ia_bytes + ia_size))
+  done < "$manifest"
+  printf '%s_INSTALL rows=%s bytes=%s already_present=%s root=%s\n' "$label" "$ia_count" "$ia_bytes" "$ia_present" "$ia_root"
+}
+
+verify_all() {
+  va_count=0
+  va_bytes=0
+  while IFS=$tab read -r va_path va_q va_size; do
+    case $va_path in ''|path) continue;; esac
+    va_object=$(object_file "$va_q") || fail "${errprefix}_object_missing path=$va_path q=$va_q"
+    verify_object "$va_object" "$va_q" "$va_size"
+    va_count=$((va_count + 1))
+    va_bytes=$((va_bytes + va_size))
+  done < "$manifest"
+  printf '%s_VERIFY rows=%s bytes=%s\n' "$label" "$va_count" "$va_bytes"
+}
+
+usage() {
+  cat >&2 <<'EOF'
+usage:
+  coq-input-store.recipe file <input-path> <dest>
+  coq-input-store.recipe object <q> <dest>
+  coq-input-store.recipe cat <input-prefix> <dest>
+  coq-input-store.recipe seed <step> <dest>
+  coq-input-store.recipe linux <step> <dest-dir>
+  coq-input-store.recipe verify
+  coq-input-store.recipe install [store-root]
+EOF
+  exit 64
+}
+
+test "$#" -ge 1 || usage
+case $1 in
+  file)
+    test "$#" = 3 || usage
+    materialize_file "$2" "$3"
+    ;;
+  object)
+    test "$#" = 3 || usage
+    materialize_object "$2" "$3"
+    ;;
+  cat)
+    test "$#" = 3 || usage
+    materialize_concat "$2" "$3"
+    ;;
+  seed)
+    test "$#" = 3 || usage
+    materialize_concat "input/$2/seed/seed.tar.zst" "$3"
+    ;;
+  linux)
+    test "$#" = 3 || usage
+    materialize_linux "$2" "$3"
+    ;;
+  verify)
+    test "$#" = 1 || usage
+    verify_all
+    ;;
+  install)
+    test "$#" -ge 1 -a "$#" -le 2 || usage
+    install_all "${2:-$HOME/.residua-rhizome/graph-store-v1.sqlite.landing-objects}"
+    ;;
+  *)
+    usage
+    ;;
+esac

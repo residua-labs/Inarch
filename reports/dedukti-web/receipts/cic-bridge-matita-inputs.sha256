@@ -1,0 +1,11 @@
+6faf6530819a0bc6d6092a2d9b974ea8e8adfec955d0e51e02e1f82734264d14  lean-toolchain
+8440bcd7ff46250b72709bb75bfdf81fb0b9ff50d41b3a7bbc8985ad5846e041  reports/polyproof/cic-b2/matita-deps.tsv
+fcea04aba1758dc65d1a35d32c837178962fcb5165cd58534ecdd3207fa1fd54  reports/polyproof/cic-b2/matita-law-table.tsv
+5499ab25bbf31b3bd88ae538deb2ab68f2f2a84b8d287ec9ae4bc28c8d9d8503  reports/polyproof/cic-b2/matita-law-targets.tsv
+cbbd4acc58ae0f5e26f323eec485c5d1534ac3fb931796e49789b2bab368144a  reports/polyproof/cic-b2/matita-manifest.tsv
+12014692b6795eaa18e472191167160ab1f6c3d86a71235a1ea715f7b85093cb  reports/polyproof/cic-b2/matita-nat-kernels/con-leche.log
+e357a15263daaedaecc968cdaa7ac77550b67895cc10cdcb7a02049bfc725d43  reports/polyproof/cic-b2/matita-nat-kernels/l4l.log
+f7558376875cf3d88e5eba3ce90fa3d2c1752fd212c7d9ce4da0bf331e5ce5ea  reports/polyproof/cic-b2/matita-nat-kernels/tools.sha256
+53c796af9bd3e5c206791b589870574f8a61c615e9320f9d2d48b9dbd89557a1  reports/polyproof/cic-b2/matita-run8-artifacts.tsv
+e27fe126530a6a24e9c8376b5905d438b02da7dd5f42c0985cb23dbb6ef4f550  reports/polyproof/cic-b2/matita-run8-controls.tsv
+55c4af3d29aa1fe3aed4fef0dc734ef4fc8b7cbd7ac7687a0bb2fb4d691865fa  reports/polyproof/cic-b2/matita-wy-checkers.tsv

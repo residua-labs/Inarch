@@ -1,0 +1,166 @@
+#!/bin/sh
+# provenance: Deducteam/CoqInE@4883327df0d8 via producer, using coq-e1-export.recipe's encoding
+set -eu
+export LC_ALL=C
+
+archive=${1:?pass the pinned CoqInE source archive}
+dest=${2:?pass the standard-library export directory}
+pin=4883327df0d8bd43a3a5b2752f0752be3c650a00
+archive_q=e804ea12f2b52eec42e689723e29186c01e584a706d46fe877f91c1633a67bc4
+version=8.16.1+dfsg-1+b2
+
+q() {
+  digest=$(sha256sum < "$1")
+  printf '%s\n' "${digest%% *}"
+}
+
+library_names() {
+  sed -nE 's/^[[:space:]]*(Coq\.[A-Za-z0-9_.]+)[[:space:]]*$/\1/p' "$1"
+}
+
+grep -Fx 'VERSION_ID="12"' /etc/os-release
+test "$(q "$archive")" = "$archive_q"
+recipe_q=$(q "$0")
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get -qq update
+apt-get -qq install --no-install-recommends "coq=$version" \
+  "libcoq-stdlib=$version" "libcoq-core-ocaml-dev=$version" ocaml-dune make
+coqc --version
+
+mkdir -p "$dest"
+test -d "$dest/CoqInE-$pin" || tar -xzf "$archive" -C "$dest"
+cd "$dest"
+coqine="$PWD/CoqInE-$pin"
+theories="$(coqc -where)/theories"
+mkdir -p work records export logs
+root=$PWD
+(
+  cd "$theories"
+  find . -type f -name '*.vo' -exec sha256sum {} + > "$root/work/vo.unsorted"
+)
+sort -k2 work/vo.unsorted > work/vo.sha256
+awk 'BEGIN {OFS="\t"} {
+  name=$2
+  sub(/^\.\//,"",name)
+  sub(/\.vo$/,"",name)
+  gsub(/\//,".",name)
+  if (name !~ /^[A-Za-z0-9_.]+$/ || seen[name]++) exit 1
+  print "Coq." name, $1
+}' work/vo.sha256 > work/sources.tsv
+test -s work/sources.tsv
+cut -f1 work/sources.tsv | sort > work/expected
+dpkg-query -L libcoq-stdlib > work/package-files
+sed -nE 's|^.*/theories/(.*)\.vo$|Coq.\1|p' work/package-files |
+  tr / . | sort > work/packaged
+cmp work/expected work/packaged
+
+{
+  printf 'recipe\t%s\ncoqine\t%s\nvo_manifest\t%s\n' "$recipe_q" "$archive_q" "$(q work/vo.sha256)"
+  dpkg-query -W -f='${Package}\t${Version}\n' coq libcoq-stdlib libcoq-core-ocaml-dev ocaml-dune
+} > work/producer.tsv
+if test -f producer.tsv; then
+  cmp work/producer.tsv producer.tsv
+else
+  cp work/producer.tsv producer.tsv
+fi
+
+(cd "$coqine" && dune build -p coqine -j 2)
+enc=_build/predicates_eta_fix
+make -C "$coqine/encodings" "$enc/Coq.config"
+sed '/^Dedukti Set Param "Lvl" "Nat"\.$/d' "$coqine/encodings/$enc/Coq.config" > config.v
+printf '%s\n' 'Dedukti Set Param "encoding_name" "predicates_eta_fix".' >> config.v
+cp "$coqine/encodings/$enc/Coq.dk" export/
+export OCAMLPATH="$coqine/_build/install/default/lib"
+plugin="$OCAMLPATH/coqine/plugin"
+
+# Coq loads the .vo dependency arrays before each requested library.
+# Print Libraries emits that load order, including implicit dependencies.
+{
+  printf '%s\n' 'Declare ML Module "coqine:coqine.plugin".' 'Load config.'
+  sed 's/^/Require /; s/$/./' work/expected
+  printf '%s\n' 'Print Libraries.'
+} > Order.v
+timeout -k 10s 180s coqc -q -noinit -noglob -I "$plugin" Order.v > logs/order.log 2>&1
+library_names logs/order.log > work/order
+sort work/order > work/actual
+cmp work/expected work/actual
+
+printf 'order\tmodule\tvo_q\tstatus\trc\tdk\tdk_q\tlog\tlog_q\tmessage\n' > modules.tsv
+printf 'module\tdependency\n' > dependencies.tsv
+order=0
+while IFS= read -r module; do
+  order=$((order + 1))
+  record="records/$module"
+  if ! test -d "$record"; then
+    stage=$(mktemp -d "work/$module.XXXXXXXX")
+    stem=$(printf '%s' "$module" | sed 's/[._]/__/g')
+    file="$stem.dk"
+    {
+      printf '%s\n' 'Declare ML Module "coqine:coqine.plugin".'
+      printf 'Require %s.\nPrint Libraries.\n' "$module"
+      printf 'Dedukti Set Destination "%s".\nLoad config.\n' "$stage"
+      printf 'Dedukti Export Library %s.\n' "$module"
+    } > Export.v
+    export_timeout=180
+    if test "$module" = Coq.Strings.Byte; then
+      export_timeout=${COQ_EXPORT_BYTE_TIMEOUT:-180}
+    fi
+    rc=0
+    timeout -k 10s "${export_timeout}s" coqc -q -noinit -noglob -I "$plugin" Export.v > "$stage/coqc.log" 2>&1 || rc=$?
+    library_names "$stage/coqc.log" > "$stage/loaded"
+    if test "$rc" -eq 0; then
+      test "$(tail -n 1 "$stage/loaded")" = "$module"
+      test -s "$stage/$file"
+      printf 'exported\t0\texport/%s\t%s\tlogs/%s.log\t%s\t-\n' \
+        "$file" "$(q "$stage/$file")" "$module" "$(q "$stage/coqc.log")" > "$stage/row"
+    else
+      rm -f "$stage/$file"
+      case "$rc" in
+        124|137) status=producer_limit ;;
+        *) if grep -Fxq "Exporting $module" "$stage/coqc.log"; then
+             status=coqine_refused
+           else
+             status=coq_load_refused
+           fi ;;
+      esac
+      message=$(awk '
+        /[^[:space:]]/ {last=$0}
+        /^Error:/ {error=$0; next}
+        length(error) && /[^[:space:]]/ {error=error " " $0}
+        END {
+          if (length(error)) last=error
+          gsub(/[[:space:]]+/, " ", last)
+          print substr(last, 1, 500)
+        }' "$stage/coqc.log")
+      printf '%s\t%s\t-\t-\tlogs/%s.log\t%s\t%s\n' \
+        "$status" "$rc" "$module" "$(q "$stage/coqc.log")" "${message:-coqc exit $rc}" > "$stage/row"
+    fi
+    mv "$stage" "$record"
+  fi
+  vo_q=$(awk -F '\t' -v name="$module" '$1 == name {print $2}' work/sources.tsv)
+  printf '%s\t%s\t%s\t' "$order" "$module" "$vo_q" >> modules.tsv
+  cat "$record/row" >> modules.tsv
+  awk -v name="$module" '$0 != name {printf "%s\t%s\n", name, $0}' "$record/loaded" >> dependencies.tsv
+  ln -f "$record/coqc.log" "logs/$module.log"
+  printf '%s %s %s\n' "$order" "$module" "$(cut -f1 "$record/row")"
+done < work/order
+
+awk -F '\t' 'FNR == 1 {next}
+  NR==FNR {indexOf[$2]=$1+0; next}
+  !(($1 in indexOf) && ($2 in indexOf) && indexOf[$2]<indexOf[$1]) {print; bad=1}
+  END {exit bad}' modules.tsv dependencies.tsv
+awk -F '\t' 'NR > 1 && $4 == "exported" {if (seen[$6]++) exit 1; print $2, $6}' \
+  modules.tsv > work/exported
+while read -r module file; do
+  ln -f "records/$module/${file##*/}" "$file"
+done < work/exported
+
+cp work/vo.sha256 vo.sha256
+sha256sum producer.tsv vo.sha256 modules.tsv dependencies.tsv export/Coq.dk logs/order.log > export.sha256
+awk -F '\t' 'NR>1 {if ($4=="exported") print $7 "  " $6; print $9 "  " $8}' modules.tsv >> export.sha256
+sha256sum -c --quiet export.sha256
+tar -cf work/export.tar producer.tsv vo.sha256 modules.tsv dependencies.tsv export.sha256 export logs
+mv work/export.tar export.tar
+sha256sum export.tar
+awk -F '\t' 'NR>1 {count[$4]++} END {for (s in count) print s, count[s]}' modules.tsv | sort

@@ -1,0 +1,9 @@
+field	value
+library_q	dc66b0b0df092746a4b66298bb47b08011b6550f503b58a259051ec6bdf51bbd
+tool_q	036695c14ea82377a21c5761123e64932073adc58bce1011f380da2535e87631
+job	graft-hol-fragment-r5-20261211-102155-2143
+eligibility	129 E2 overlap rows, 383 candidates, 13 strict rows, 16 encoding-aware rows
+result	2/2 equal E2 native statement q, Dedukti and Kontroli accepted
+controls	changed proposition refused by both checkers with a typing error
+returned_q	8ee55704758886cdc6190760c146b7b570f9d4a3a70e180d97945fa928eaeeba
+checker_verdict_q	04b83b8bae02eb73de682e7b1911569501d218de9fe36cdd7accd28cb2488ada

@@ -1,0 +1,7 @@
+field	value
+library_q	7e5d25686e1cd35d7168e1c723d3ba906b14a691eebb0189ef9deeeeb77c040c
+tool_q	5b38b89d8d8bba0fbd959daf711ed7751cfd3c8daeedb22d7fbeda69e3f5456e
+result	2206/2897 native HOL Light theorems accepted by con-leche and Lean4Lean
+refusals	691 named, 465 no_rule and 226 no_type
+controls	5/5
+census_q	46234fac8c4fe7d5ec536f21713565de3f179ac00f2320675f3ed181758c7624

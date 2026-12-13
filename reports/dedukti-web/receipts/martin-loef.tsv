@@ -1,0 +1,12 @@
+field	value
+library_q	2d0c22af87e7000354645da6ad2b4bfa422f79d04cee949e5d5b3fd6c4852663
+tool_q	0577b1874d80b3e35a557e81dbb663543b6959268e722c8625e9a44e68e49c27
+job	graft-lp-grammar-mltt-r8-20261211-022748-11726
+raw_log_sha256	e4bf4627ed863d91ad834c25e65b4100b9c6ebab99f07f1e7a1a74e66134bd56
+pin	bb1462f15af01e141654e9284290a05d20e7c21b
+archive_sha256	f6934dc300bfd73e75e39c9d200d6067bb2a855d989dd50f7b48897274c7f16b
+theory_q	c5b95aa18515547edc10ceb51e4a5df768d6aa5a2ade21d3832ede5f96c697c2
+records_q	4eaac642f6461cc28106280b9376dece6ab6252d6569f88e87fc2a66eef1930f
+result	56/56 records, 8/8 E1 definition witnesses, six named proof terms in the core
+controls	4/4 E0 and 4/4 E1
+premise	GlobalWf

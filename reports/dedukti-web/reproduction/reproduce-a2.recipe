@@ -1,0 +1,105 @@
+#!/bin/sh
+set -eu
+export LC_ALL=C LEAN_ABORT_ON_PANIC=1
+ulimit -s 131072
+ulimit -c 0
+if [ "$#" -ne 2 ]; then
+  printf 'usage: sh reproduce-a2.recipe SOURCE_ARCHIVES NEW_OUTPUT\n' >&2
+  exit 2
+fi
+archives=$(realpath "$1")
+mkdir "$2"
+out=$(realpath "$2")
+r="$PWD/reports/dedukti-web"
+src=semantics/Rsx/FromDedukti
+dk=$(command -v dk)
+lp=$(command -v lambdapi)
+personoj_lp=$(command -v lambdapi-personoj)
+build=$(mktemp -d)
+trap 'rm -rf "$build"' EXIT HUP INT TERM
+export LEAN_PATH="$build" LEVEL1_SOURCE="$r/Level1.lean"
+lean --version
+sha256sum "$dk" "$lp" "$personoj_lp" "$(lean --print-prefix)/bin/lean" >"$out/binaries.sha256"
+test "$(sha256sum <"$dk" | cut -d ' ' -f 1)" = 2efd96d7ffc5ac45eaceec5f07a2f22c13accf888b4a0a6940d91eeee79bc452
+test "$(sha256sum <"$lp" | cut -d ' ' -f 1)" = 5763e0cab2e6a09f7a87e151ccb517c0cac6cd059c492078550fc772934e6f9e
+test "$(sha256sum <"$personoj_lp" | cut -d ' ' -f 1)" = 7278f5e1e362259789d3c7b36ce8d174649653e2bf1fdb29977273632de43a6f
+for module in Layer Reference Reader Lower LayerLower; do
+  lean -s131072 -R "$src" -o "$build/$module.olean" "$src/$module.lean"
+done
+lean -s131072 -R "$src/batch" -o "$build/ByteReader.olean" "$src/batch/ByteReader.lean"
+printf '%s\n' '#!/bin/sh' 'exec lean -s131072 -M3072 --run -- "$LEVEL1_SOURCE" "$@" --profile' >"$build/level1"
+chmod +x "$build/level1"
+level1="$build/level1"
+printf 'library_id\tlibrary_q\ttheory_q\trecords_q\n' >"$out/reproduced.tsv"
+verify() {
+  name=$1
+  expected=$r/receipts/$name.tsv
+  records=$2/records.tsv
+  records_q=$(sha256sum <"$records" | cut -d ' ' -f 1)
+  theory_q=$(awk -F '\t' 'NR == 2 {print $6; exit}' "$records")
+  test "$records_q" = "$(awk -F '\t' '$1 == "records_q" {print $2}' "$expected")"
+  test "$theory_q" = "$(awk -F '\t' '$1 == "theory_q" {print $2}' "$expected")"
+  library_q=$(awk -F '\t' '$1 == "library_q" {print $2}' "$expected")
+  printf '%s\t%s\t%s\t%s\n' "$name" "$library_q" "$theory_q" "$records_q" >>"$out/reproduced.tsv"
+  cp "$2/summary.tsv" "$out/$name.summary.tsv"
+}
+matita() {
+  sh "$r/matita-cic.recipe" "$archives/matita_updated.tar.gz" "$dk" "$level1" "$build/matita"
+  verify attach-cic-universes "$build/matita/attachment"
+}
+mltt() {
+  sh "$r/cttdedukti.recipe" "$archives/cttdedukti.tar.gz" "$dk" "$level1" "$build/mltt"
+  verify martin-loef "$build/mltt/attachment"
+}
+sets() {
+  sh "$r/set-theory.recipe" "$archives/set-theory.tar.gz" "$lp" "$dk" "$level1" "$build/set"
+  verify set-theory "$build/set/export/attachment"
+}
+subtypes() {
+  archive=$archives/personoj.tar.gz
+  test "$(sha256sum <"$archive" | cut -d ' ' -f 1)" = 02128823a25c1b45c75eac9f655b46f786a8d7bb9d40ae2ac9891cdaa769c0f6
+  dest=$build/personoj
+  mkdir -p "$dest/source" "$dest/raw" "$dest/normalized"
+  tar -xzf "$archive" --strip-components=1 -C "$dest/source"
+  (
+    cd "$dest/source/encoding"
+    set -- lhol.lp pvs_cert.lp logical.lp nat.lp extra/arity-tools.lp coercions.lp telescope.lp eq.lp alt/eq.lp examples/proof_irr.lp
+    "$personoj_lp" check -v 0 --no-colors --lib-root "$PWD" "$@"
+    for source do
+      module=$(printf '%s\n' "personoj.${source%.lp}" | tr '/.' '__')
+      "$personoj_lp" export -v 0 -w --no-colors -o dk --lib-root "$PWD" "$source" >"$dest/raw/$module.dk"
+    done
+  )
+  python3 - "$dest/raw" "$dest/normalized" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+source, output = map(Path, sys.argv[1:])
+files = sorted(source.glob("*.dk"))
+identifier = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+mapping = {
+    file.stem: file.stem if identifier.fullmatch(file.stem) else "module_" + file.stem.encode().hex()
+    for file in files
+}
+if len(set(mapping.values())) != len(mapping):
+    raise SystemExit("dedukti_export_module_collision")
+for file in files:
+    text = file.read_text()
+    for old, new in mapping.items():
+        if old != new:
+            text = text.replace("{|" + old + "|}.", new + ".")
+    (output / (mapping[file.stem] + ".dk")).write_text(text)
+PY
+  (cd "$dest/normalized" && sha256sum -- *.dk) >"$dest/modules.sha256"
+  cmp "$dest/modules.sha256" "$r/receipts/class-attach/hol-subtypes/modules.sha256"
+  "$level1" --lib-id personoj-subtypes --input-dir "$dest/normalized" --sample 32 \
+    --out-records "$dest/records.tsv" --out-summary "$dest/summary.tsv" \
+    --out-witnesses "$dest/witnesses.tsv" --mutants-dir "$dest/mutants"
+  verify attach-hol-subtypes "$dest"
+}
+for entry in matita mltt sets subtypes; do
+  "$entry" >"$out/$entry.log" 2>&1
+  printf '%s\tok\n' "$entry"
+done
+cat "$out/reproduced.tsv"

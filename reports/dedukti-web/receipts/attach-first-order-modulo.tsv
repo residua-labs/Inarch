@@ -1,0 +1,12 @@
+field	value
+library_q	c4df7127823cef0c8bcb835cded48fb4bc414b7ab84637fc25bbc16e59abf82b
+tool_q	244c9917c7d92fbd95cbb4d8a06feb41058e10296fe9a8c42811121bf98c39fe
+library	D23_gdv_tstp
+source	https://codeload.github.com/TPTPWorld/GDV/tar.gz/29c37af708e35f1bf28828c13fb657fd19198037
+control_job	graft-a2-class-witnesses-20261211-035355-92414
+result	18/18 definitions, 8/8 E1 witnesses
+checker	dk-2.7@d73a00d04766a7b0ed44f8c00834eb908662a50e 4c457c315c3a8330b2700abfcdf7688b2bd8ae27a0ce7617d13feb291ea39f7a accepted the library
+records_q	4c22cff9382acf23525f8ecfd03ca412889e76410a42e3fba17cfcca31ea35f8
+theory_q	22f3f5f56fdecdb73f3c290fc28780d49e085f9f061ff120f73e633cffc81ad0
+controls	4/4 mature Dedukti and 4/4 E1
+premise	GlobalWf

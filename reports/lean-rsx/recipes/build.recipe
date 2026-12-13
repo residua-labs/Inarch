@@ -1,0 +1,279 @@
+#!/bin/sh
+# reports/lean-rsx/recipes/build.recipe -- one runner for the lean->rsx hop.
+# Phases: cone | profile | certlib | pub | unit | bench <name> <prefix> | emit <name>
+#         | eval <name> <term-sx> <ty-sx> <expect> | mutant <name> <id> | all
+# Build outputs default to the remote-run state root so they survive
+# `git clean -ffdxq` prep.  LEAN_RSX_CACHE selects a bounded local cache for
+# direct development runs on Darwin.
+set -eu
+R=reports/lean-rsx
+SRC=rcic/executable/bulk/source
+SD=semantics/Rsx/FromLean
+LK="${LEAN_RSX_CACHE:-$(cd ../../.. && pwd)/lean-rsx-cache}"
+OUT="$LK/out/lean-rsx"
+mkdir -p "$OUT/bench" "$OUT/rsx" "$LK/oleans"
+LP="$LK/oleans:$LK/rsd-cert-build/lib"
+
+cone() {
+  : > "$OUT/edges.tsv"
+  (cd "$SRC" && find . -name '*.rsd' | sed 's|^\./||;s|\.rsd$||;s|/|.|g' > /tmp/rxmods.$$)
+  while read -r mod; do
+    f=$(echo "$mod" | tr '.' '/').rsd
+    sed -n 's/^import //p' "$SRC/$f" | while read -r imp _; do
+      printf '%s\t%s\n' "$imp" "$mod" >> "$OUT/edges.tsv"
+    done
+  done < /tmp/rxmods.$$
+  tsort "$OUT/edges.tsv" > "$OUT/order.txt" 2>/dev/null || true
+  while read -r mod; do
+    f=$(echo "$mod" | tr '.' '/').rsd
+    o=$(echo "$mod" | tr '.' '/')
+    mkdir -p "$LK/oleans/$(dirname "$o")"
+    if [ ! -f "$LK/oleans/$o.olean" ] || [ ! -f "$LK/oleans/$o.c" ] || \
+       [ "$SRC/$f" -nt "$LK/oleans/$o.olean" ] || [ "$SRC/$f" -nt "$LK/oleans/$o.c" ]; then
+      echo "build $mod"
+      LEAN_PATH="$LK/oleans" lean -M2048 -s65520 -R "$SRC" \
+        -o "$LK/oleans/$o.olean" -c "$LK/oleans/$o.c" "$SRC/$f"
+    fi
+    if [ ! -f "$LK/oleans/$o.o" ] || [ "$LK/oleans/$o.c" -nt "$LK/oleans/$o.o" ]; then
+      leanc -O3 -c -o "$LK/oleans/$o.o" "$LK/oleans/$o.c"
+    fi
+  done < "$OUT/order.txt"
+  rm -f /tmp/rxmods.$$
+  echo "cone built: $(wc -l < "$OUT/order.txt") modules"
+}
+
+certlib() {
+  # nested lake package; its .lake is wiped per job, so the built library is
+  # stashed under $LK and copied back in before `lake build` (no-op when
+  # the stash is fresh).
+  if [ -d "$LK/rsd-cert-build" ]; then
+    rm -rf lean/rsd-cert/.lake/build
+    mkdir -p lean/rsd-cert/.lake/build && cp -R "$LK/rsd-cert-build/." lean/rsd-cert/.lake/build
+  fi
+  (cd lean/rsd-cert && lake build Residua.Bootstrap.Semantics)
+  rm -rf "$LK/rsd-cert-build" && cp -R lean/rsd-cert/.lake/build "$LK/rsd-cert-build"
+}
+
+profile() {
+  LEAN_PATH="$LK/oleans" lean -M2048 -s65520 --root="$R/tools" \
+    "$R/tools/SourceProfile.rsd"
+  echo "source profiles: guards_passed=4"
+}
+
+pub() {
+  mkdir -p "$LK/pub"
+  tar -xzf proofs/rsd-proofs/portable-inputs.transport -C "$LK/pub" ./Public0.rsd
+  if [ ! -f "$LK/pub/Public0.olean" ] || { [ ! -f "$LK/pub/Public0.o" ] && [ ! -f "$LK/pub/Public0.c" ]; }; then
+    LEAN_PATH="$LK/pub" lean --root="$LK/pub" \
+      -o "$LK/pub/Public0.olean" -c "$LK/pub/Public0.c" "$LK/pub/Public0.rsd"
+  fi
+  if [ ! -f "$LK/pub/Public0.o" ]; then
+    leanc -O3 -c -o "$LK/pub/Public0.o" "$LK/pub/Public0.c"
+  fi
+}
+
+certobj() {
+  # native .o for the certlib modules the driver links against (lake emits
+  # oleans only). Closure of `import Residua.Bootstrap.Semantics` is exactly
+  # these four files; each is self-contained beyond Init.
+  mkdir -p "$LK/certobj"
+  for m in Residua/SHA256 Residua/Bootstrap/IR \
+           Residua/Bootstrap/EvalBootSeparators Residua/Bootstrap/Semantics; do
+    if [ ! -f "$LK/certobj/$m.o" ]; then
+      mkdir -p "$LK/certobj/$(dirname "$m")"
+      LEAN_PATH="$LK/rsd-cert-build/lib" lean -R lean/rsd-cert \
+        -o "$LK/certobj/$m.olean" -c "$LK/certobj/$m.c" "lean/rsd-cert/$m.lean"
+      leanc -O3 -c -o "$LK/certobj/$m.o" "$LK/certobj/$m.c"
+    fi
+  done
+}
+
+# The rcic cone ships its own `Lean.*` boundary objects whose decl names emit
+# `l_Lean_*` C symbols, while stock libLean.a members carry the same `l_Lean_*`
+# names plus the `lean_*` kernel C functions libleancpp needs. `-z muldefs`
+# keeps both: our boundary .o precede the archives so boundary definitions win,
+# and stock members still resolve the `lean_*` C side.
+
+unit() {
+  {
+    echo 'import Residua.Bootstrap.Semantics'
+    echo 'import rcic.RcicLeanImportNativeCore'
+    echo 'import Std.Data.HashMap'
+    echo 'import Std.Data.HashSet'
+    cat semantics/Rsx/Core.rsd semantics/Rsx/Norm.rsd semantics/Rsx/Adequacy.rsd \
+        semantics/Rsx/Lower.rsd \
+        "$SD/Wire.rsd" "$SD/SharedWalk.rsd" "$SD/Bridge.rsd" "$SD/Proj.rsd" "$SD/Emit.rsd" "$SD/Driver.rsd"
+  } > "$OUT/RsxFromLean.lean.new"
+  if cmp -s "$OUT/RsxFromLean.lean.new" "$OUT/RsxFromLean.lean" 2>/dev/null; then
+    rm -f "$OUT/RsxFromLean.lean.new"
+  else
+    mv "$OUT/RsxFromLean.lean.new" "$OUT/RsxFromLean.lean"
+  fi
+  printf '%s\n' 'import RsxFromLean' 'def main (args : List String) : IO UInt32 := Rsx.FromLean.main args' > "$OUT/RsxFromLeanRun.lean.new"
+  if cmp -s "$OUT/RsxFromLeanRun.lean.new" "$OUT/RsxFromLeanRun.lean" 2>/dev/null; then
+    rm -f "$OUT/RsxFromLeanRun.lean.new"
+  else
+    mv "$OUT/RsxFromLeanRun.lean.new" "$OUT/RsxFromLeanRun.lean"
+  fi
+  case "$(uname -s)" in
+    Darwin)
+      if [ ! -f "$OUT/RsxFromLean.olean" ] || \
+         [ "$OUT/RsxFromLean.lean" -nt "$OUT/RsxFromLean.olean" ]; then
+        LEAN_PATH="$LP" lean -M6144 -s131072 --root="$OUT" \
+          -o "$OUT/RsxFromLean.olean" "$OUT/RsxFromLean.lean"
+      fi
+      echo "unit: $OUT/RsxFromLeanRun.lean (interpreter)"
+      ;;
+    *)
+      if [ ! -f "$OUT/driver" ] || [ ! -f "$OUT/RsxFromLean.olean" ] || \
+         [ "$OUT/RsxFromLean.lean" -nt "$OUT/RsxFromLean.olean" ] || \
+         [ "$OUT/RsxFromLean.olean" -nt "$OUT/driver" ]; then
+        LEAN_PATH="$LP" lean -M6144 -s131072 --root="$OUT" \
+          -o "$OUT/RsxFromLean.olean" -c "$OUT/RsxFromLean.c" "$OUT/RsxFromLean.lean"
+        leanc -O3 -c -o "$OUT/RsxFromLean.o" "$OUT/RsxFromLean.c"
+        LEAN_PATH="$OUT:$LP" lean --root="$OUT" -o "$OUT/RsxFromLeanRun.olean" -c "$OUT/RsxFromLeanRun.c" "$OUT/RsxFromLeanRun.lean"
+        leanc -O3 -c -o "$OUT/RsxFromLeanRun.o" "$OUT/RsxFromLeanRun.c"
+        certobj
+        objs=$(find "$LK/oleans" "$LK/certobj" -name '*.o')
+        leanc -Wl,-z,muldefs -o "$OUT/driver" "$OUT/RsxFromLeanRun.o" "$OUT/RsxFromLean.o" $objs
+      fi
+      echo "unit: $OUT/driver"
+      ;;
+  esac
+}
+
+run() {
+  if ! unit > "$OUT/unit.log" 2>&1; then
+    echo "UNIT FAILED"
+    tail -40 "$OUT/unit.log"
+    exit 1
+  fi
+  case "$(uname -s)" in
+    Darwin)
+      LEAN_PATH="$OUT:$LP" lean -M"${LEAN_RSX_MEM:-6144}" -s131072 \
+        --root="$OUT" --run "$OUT/RsxFromLeanRun.lean" "$@"
+      ;;
+    *) "$OUT/driver" "$@" ;;
+  esac
+}
+
+rt() {
+  # authoritative canonical check: parse + ltWfEnv + q + re-emit bytes,
+  # linked natively against Public0 (stock-Lean free of the rcic boundary).
+  if [ ! -f "$OUT/rsxrt" ] || [ "$R/tools/RsxRoundtrip.lean" -nt "$OUT/rsxrt" ]; then
+    LEAN_PATH="$LK/pub" lean -M2048 -s131072 \
+      -o "$OUT/RsxRoundtrip.olean" -c "$OUT/RsxRoundtrip.c" "$R/tools/RsxRoundtrip.lean"
+    leanc -O3 -c -o "$OUT/RsxRoundtrip.o" "$OUT/RsxRoundtrip.c"
+    leanc -o "$OUT/rsxrt" "$OUT/RsxRoundtrip.o" "$LK/pub/Public0.o"
+  fi
+  "$OUT/rsxrt" "$@"
+}
+
+bench() {
+  name=$1; src=$2; shift 2
+  if [ ! -f "$OUT/$name.liexport" ] || [ "$src" -nt "$OUT/$name.liexport" ]; then
+    lean -o "$OUT/bench/$name.olean" -c "$OUT/bench/$name.c" "$src"
+    LEAN_PATH="$OUT/bench" lean --run -- proofs/rsd-proofs/LiexportMain.rsd \
+      --module "$name" "$@" > "$OUT/$name.liexport"
+  fi
+  echo "liexport: $OUT/$name.liexport ($(wc -l < "$OUT/$name.liexport") lines)"
+}
+
+# The whole corpus: bench cones rooted at the programs' own decls (the
+# `main` defs are the Lean-side oracle harness, not part of the rsx hop),
+# plus the cedar-spec CedarSpec cone.
+corpus() {
+  BDIR=benchmarks/langs/src/lean4/tests/bench
+  bench const_fold $BDIR/const_fold.lean --prefix Expr
+  emit const_fold || true; evals const_fold || true; mutants const_fold || true
+  bench binarytrees $BDIR/binarytrees.lean Tree "make'" make check minN out sumT depth
+  emit binarytrees || true; evals binarytrees || true; mutants binarytrees || true
+  bench deriv $BDIR/deriv.lean Expr pown add mul pow ln d count nestAux nest deriv
+  emit deriv || true; evals deriv || true; mutants deriv || true
+  bench rbmap_checkpoint $BDIR/rbmap_checkpoint.lean \
+    Color Tree fold balance1 balance2 isRed ins setBlack insert mkMapAux mkMap myLen
+  emit rbmap_checkpoint || true; evals rbmap_checkpoint || true; mutants rbmap_checkpoint || true
+  bench rbmap $BDIR/rbmap.lean \
+    Color Tree fold balance1 balance2 isRed ins setBlack insert mkMapAux mkMap
+  emit rbmap || true; evals rbmap || true; mutants rbmap || true
+  bench CedarLeanFull bench/cedar-perf/lean4-bin/CedarLeanFull.lean \
+    CedarSpec.isAuthorized
+  emit CedarLeanFull || true
+}
+
+emit() {
+  name=$1
+  run emit "$OUT/$name.liexport" 1000000 "$OUT/rsx/$name.rsx"
+  rt "$OUT/rsx/$name.rsx" "$OUT/rsx/$name.re.rsx"
+  cmp -s "$OUT/rsx/$name.rsx" "$OUT/rsx/$name.re.rsx" \
+    && echo "roundtrip bytes_equal=true" || echo "roundtrip bytes_equal=false"
+}
+
+# Repetition helper: `fill i64 24` -> "i64 i64 ... (24 times)"
+fill() { i=0; while [ $i -lt $2 ]; do printf '%s ' "$1"; i=$((i+1)); done; }
+
+# eval legs over the admitted env of a bench cone; refIds are derived from
+# the `refs` dump (they differ per cone). `.lit` is untypable (rsx pins
+# literal ctors at refs 1/2; cones put Nat's ctors elsewhere) — programs use
+# consts only. cert rejects Prop-rooted programs as irrelevant — rows use
+# Sort-1 (Type) data only. Missing refs skip their row.
+evals() {
+  name=${1:-const_fold}
+  L="$OUT/$name.liexport"
+  run refs "$L" 1000000 | grep '^REF ' > "$OUT/$name.refs"
+  ref() {
+    awk -v n="$1" '{ for (i = 1; i <= NF; i++)
+        if ($i == "name=" n) { for (j = 1; j <= NF; j++)
+          if ($j ~ /^ref=/) { sub("ref=", "", $j); print $j; exit } } }' \
+      "$OUT/$name.refs"
+  }
+  R_B=$(ref 'Bool'); R_BF=$(ref 'Bool.false'); R_N=$(ref 'Nat'); R_NZ=$(ref 'Nat.zero')
+  R_NS=$(ref 'Nat.succ'); R_NR=$(ref 'Nat.rec'); R_ID=$(ref 'id')
+  if [ -n "$R_BF" ] && [ -n "$R_B" ]; then
+    SUM_B="(sum $(fill i64 $R_BF)(list i64))"
+    run eval "$L" 1000000 "(const $R_BF ())" "$SUM_B" "inj:$R_BF(list[])" || true
+    run eval "$L" 1000000 "(app (lam (const $R_B ()) (bvar 0)) (const $R_BF ()))" "$SUM_B" "inj:$R_BF(list[])" || true
+    run eval "$L" 1000000 "(letE (const $R_B ()) (const $R_BF ()) (bvar 0))" "$SUM_B" "inj:$R_BF(list[])" || true
+    if [ -n "$R_ID" ]; then
+      run eval "$L" 1000000 "(app (app (const $R_ID ((succ zero))) (const $R_B ())) (const $R_BF ()))" "$SUM_B" "inj:$R_BF(list[])" || true
+    fi
+  fi
+  if [ -n "$R_NZ" ]; then
+    SUM_I="(sum $(fill i64 $R_NZ)(list i64))"
+    run eval "$L" 1000000 "(const $R_NZ ())" "$SUM_I" "inj:$R_NZ(list[])" || true
+    if [ -n "$R_NS" ]; then
+      SUM_S="(sum $(fill i64 $R_NS)(list (sum $(fill i64 $R_NZ)(list i64))))"
+      run eval "$L" 1000000 "(app (const $R_NS ()) (const $R_NZ ()))" "$SUM_S" "inj:$R_NS(list[inj:$R_NZ(list[])])" || true
+    fi
+    if [ -n "$R_NR" ] && [ -n "$R_N" ]; then
+      # Nat.rec.{1} (λ_.Nat) zero (λ n ih. ih) zero — iota is outside rsx
+      # norm's βζδ step set: named refusal row.
+      run eval "$L" 1000000 "(app (app (app (app (const $R_NR ((succ zero))) (lam (const $R_N ()) (const $R_N ()))) (const $R_NZ ())) (lam (const $R_N ()) (lam (const $R_N ()) (bvar 0)))) (const $R_NZ ()))" "$SUM_I" "inj:$R_NZ(list[])" || true
+    fi
+  fi
+}
+
+mutants() {
+  name=${1:-const_fold}
+  i=0; while [ $i -lt 8 ]; do run mutant "$OUT/$name.liexport" 1000000 $i || true; i=$((i+1)); done
+}
+
+case "${1:-all}" in
+  cone) cone ;;
+  profile) profile ;;
+  certlib) certlib ;;
+  certobj) certobj ;;
+  pub) pub ;;
+  unit) unit ;;
+  bench) shift; bench "$@" ;;
+  corpus) corpus ;;
+  emit) emit "$2" ;;
+  eval) run eval "$OUT/$2.liexport" 1000000 "$3" "$4" "$5" ;;
+  refs) run refs "$OUT/$2.liexport" 1000000 ;;
+  evals) evals "$2" ;;
+  mutants) mutants "$2" ;;
+  mutant) run mutant "$OUT/$2.liexport" 1000000 "$3" ;;
+  run) shift; run "$@" ;;
+  all) cone; profile; certlib; pub; unit ;;
+  *) echo "phase? cone|profile|certlib|pub|unit|bench|emit|eval|mutant|all" >&2; exit 2 ;;
+esac

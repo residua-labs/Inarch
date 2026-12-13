@@ -1,0 +1,67 @@
+#!/bin/sh
+# provenance: COQ-RSX-0 E2b3 class 8; keep the Step 5 producer order and .vo identities
+set -eu
+export LC_ALL=C
+
+test "$#" -eq 3
+base=$1 universes=$2 out=$3
+test ! -e "$out"
+mkdir -p "$out/export" "$out/logs"
+
+q() {
+  digest=$(sha256sum < "$1")
+  printf '%s\n' "${digest%% *}"
+}
+
+ln "$base/export/"*.dk "$out/export/"
+ln "$base/logs/"*.log "$out/logs/"
+cp "$base/dependencies.tsv" "$base/vo.sha256" "$out/"
+
+awk -F '\t' '
+  BEGIN { OFS=FS }
+  FILENAME==ARGV[1] {
+    if ($2=="explicit" && ($1=="Coq.Classes.Init" || $1=="Coq.Classes.Morphisms")) {
+      if ($4!="0" || $5!~/^explicit\// || $7!~/^logs\// || $1 in found) exit 1
+      found[$1]=$3
+      gsub(/^explicit\//,"export/",$5)
+      patch[$1]=$5 OFS $6 OFS $7 OFS $8
+    }
+    next
+  }
+  $2 in found {
+    if ($3!=found[$2]) exit 1
+    print $1,$2,$3,"exported",0,patch[$2],"-"
+    used++
+    next
+  }
+  { print }
+  END { if (used!=2) exit 1 }
+' "$universes/modules.tsv" "$base/modules.tsv" > "$out/modules.tsv"
+
+tab=$(printf '\t')
+for stem in Coq__Classes__Init Coq__Classes__Morphisms; do
+  dk=export/$stem.dk
+  log=logs/$stem.explicit.log
+  expected=$(awk -F '\t' -v dk="$dk" '$6==dk {print $7 FS $9}' "$out/modules.tsv")
+  actual="$(q "$universes/explicit/$stem.dk")$tab$(q "$universes/$log")"
+  test "$actual" = "$expected"
+  ln -f "$universes/explicit/$stem.dk" "$out/$dk"
+  ln "$universes/$log" "$out/$log"
+done
+
+cp "$base/producer.tsv" "$out/producer.tsv"
+{
+  printf 'base_export_manifest\t%s\n' "$(q "$base/export.sha256")"
+  printf 'upolymorphism_export_manifest\t%s\n' "$(q "$universes/export.sha256")"
+  printf 'overlay_recipe\t%s\n' "$(q "$0")"
+} >> "$out/producer.tsv"
+{
+  (
+    cd "$out"
+    sha256sum producer.tsv vo.sha256 modules.tsv dependencies.tsv \
+      export/Coq__Classes__Init.dk export/Coq__Classes__Morphisms.dk \
+      logs/Coq__Classes__Init.explicit.log logs/Coq__Classes__Morphisms.explicit.log
+  )
+  awk '$2!="producer.tsv" && $2!="vo.sha256" && $2!="modules.tsv" &&
+       $2!="dependencies.tsv" && $2!="export/Coq__Classes__Morphisms.dk"' "$base/export.sha256"
+} > "$out/export.sha256"

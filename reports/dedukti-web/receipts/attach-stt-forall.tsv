@@ -1,0 +1,12 @@
+field	value
+library_q	aad836b3866ff298632f7ec0b719ad241b0d563887719b4f6ad16a8166b7b426
+tool_q	cfe8c4a8e5bd849ca3610e70883a9f2ceab0085cdae251520b329cf44c074bbb
+library	L04_sttforall
+source	https://raw.githubusercontent.com/Deducteam/dedukti.github.io/48c97b8248bf58df85519cb29831b193a4831185/data/libraries/sttforall.tar.gz
+control_job	graft-a2-class-witnesses-20261211-035355-92414
+result	319/319 definitions, 24/24 E1 witnesses
+checker	dkcheck-2.6.0@b828866d2163bb1caa77ef53881f1566da51d2e6 d56c54b350d90b34201bbf49275a9fdb8b20592720342848146f92297501b970 accepted the library
+records_q	ae2bfe4391772902d023eefa1dc905ad943672479a7eff8d06e19a44570fbf4e
+theory_q	46e3e7bc100f1f3828ccca61020a0b39e12a47e882069dc20494a0a584035d45
+controls	4/4 mature Dedukti and 4/4 E1
+premise	GlobalWf

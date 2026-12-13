@@ -1,0 +1,56 @@
+#!/bin/sh
+# provenance: ours (searched: DEDUKTI-CLOSE-0 and reports/dedukti-web/LEVEL1-MATITA.md)
+set -eu
+
+level1=$1
+dk=$2
+if [ "$(shasum -a 256 "$dk" | awk '{print $1}')" != 4c457c315c3a8330b2700abfcdf7688b2bd8ae27a0ce7617d13feb291ea39f7a ]; then
+  printf 'dedukti_checker_digest_mismatch\n' >&2
+  exit 1
+fi
+
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT HUP INT TERM
+mkdir "$scratch/input"
+cat >"$scratch/input/mixed.dk" <<'DK'
+A : Type.
+a : A.
+def skipped : A := a.
+def kept : A := a.
+thm theorem_record : A := a.
+DK
+"$dk" check -q "$scratch/input/mixed.dk"
+"$level1" --lib-id mixed --input-dir "$scratch/input" --sample 1 \
+  --e0-refused mixed.skipped:synthetic_checker_refusal \
+  --out-records "$scratch/records.tsv" --out-summary "$scratch/summary.tsv" \
+  --out-witnesses "$scratch/witnesses.tsv" --mutants-dir "$scratch/mutants"
+
+awk -F '\t' '
+  NR == FNR {
+    if (FNR == 1) next
+    if ($3 == "mixed.skipped" && $5 == "refused:synthetic_checker_refusal") refused++
+    if ($5 == "admitted") admitted[$1,$3] = $4 FS $6 FS $7 FS $8
+    next
+  }
+  FNR == 1 {next}
+  {
+    if (NF != 7 || $1 != "mixed" || $7 !~ /^[0-9a-f]+$/ || length($7) != 64) exit 1
+    if (($3 FS $4 FS $5 FS $6) != admitted[$1,$2]) exit 1
+    if ($2 == "mixed.kept" && $3 == "def") def++
+    else if ($2 == "mixed.theorem_record" && $3 == "thm") thm++
+    else exit 1
+  }
+  END {if (def != 1 || thm != 1 || refused != 1) exit 1}
+' "$scratch/records.tsv" "$scratch/witnesses.tsv"
+awk -F '\t' 'NR == 2 {ok = ($7 == 3 && $8 == 2 && $9 == 1 && $10 == 2 && $11 == 2 && $12 == 1 && $13 == "4/4")} END {exit !ok}' "$scratch/summary.tsv"
+
+"$dk" check -q "$scratch/mutants/positive_control.dk"
+for mutant in wrong_proof wrong_statement missing_premise ill_typed_app; do
+  if "$dk" check -q "$scratch/mutants/$mutant.dk" >"$scratch/$mutant.log" 2>&1; then
+    printf 'dedukti_checker_admitted_mutant:%s\n' "$mutant" >&2
+    exit 1
+  fi
+done
+
+cat "$scratch/witnesses.tsv"
+printf 'DEDUKTI_WEB_E1_KIND_SAMPLES defs=1 thms=1 excluded=1 e0_mutants=4/4\n'

@@ -1,0 +1,484 @@
+#!/bin/sh
+# provenance: COQ-RSX-0 E2b via the CoqInE module inventory and dual-checker receipts
+set -eu
+export LC_ALL=C
+
+export_dir=${1:?pass the frozen export directory}
+out=${2:?pass the module-receipt directory}
+translator_q=${3:?pass the translator q}
+checker_q=${4:?pass the paired checker q}
+case ${5:-} in
+  '') mode=full ;;
+  --partial) mode=sample ;;
+  *) printf >&2 'coq-e2b-join: expected optional --partial\n'; exit 1 ;;
+esac
+test "$#" -le 5
+
+q() {
+  digest=$(sha256sum < "$1")
+  printf '%s\n' "${digest%% *}"
+}
+
+stage=$(mktemp -d "$out/.join.XXXXXXXX")
+cleanup() {
+  rm -f "$stage/class-table.tsv" "$stage/classes.unsorted" "$stage/classes.tsv" \
+    "$stage/module-table.tsv" "$stage/summary.tsv" "$stage/ledger-digests.tsv"
+  rmdir "$stage"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+# Bind the source ledger, emitted stream and verifier receipts to the module
+# result without reopening the Dedukti exports or replaying a checker.
+for ledger in "$out"/*/inventory.tsv "$out"/*/translation.tsv "$out"/*/candidates.ndjson \
+  "$out"/*/con-leche.log "$out"/*/lean4lean.log "$out"/*/prefix.sha256 "$out"/*/producer.log; do
+  test -f "$ledger" || continue
+  stem=${ledger%/*}
+  printf '%s\t%s\t%s\n' "${stem##*/}" "${ledger##*/}" "$(q "$ledger")"
+done > "$stage/ledger-digests.tsv"
+
+context="$out/meta/run-context.tsv"
+receipt_pair_q=$(awk -F '\t' '
+  $1 == "con_leche_q" { con = $2 }
+  $1 == "lean4lean_q" { lean = $2 }
+  END {
+    if (length(con) != 64 || length(lean) != 64 || (con lean) ~ /[^0-9a-f]/) exit 1
+    printf "%s\t%s\n", con, lean
+  }
+' "$context" | sha256sum)
+test "${receipt_pair_q%% *}" = "$checker_q"
+
+awk -F '\t' -v producer="$export_dir" -v out="$out" -v stage="$stage" \
+  -v mode="$mode" -v translator_q="$translator_q" -v checker_q="$checker_q" \
+  -v modules_q="$(q "$export_dir/modules.tsv")" \
+  -v dependencies_q="$(q "$export_dir/dependencies.tsv")" \
+  -v manifest_q="$(q "$export_dir/export.sha256")" '
+function fail(message) {
+  print "coq-e2b-join: " message | "cat >&2"
+  close("cat >&2")
+  exit 1
+}
+function natural(value) { return value ~ /^[0-9]+$/ }
+function digest(value) { return length(value) == 64 && value !~ /[^0-9a-f]/ }
+function same_q(a, b) { return ("q:" a) == ("q:" b) }
+function failed(value) { return natural(value) && value != 0 }
+function named_class(value) { return value != "" && value != "-" }
+function header(path, expected,    line) {
+  if ((getline line < path) != 1 || line != expected) fail("invalid header in " path)
+}
+function read_context(path,    line, cells, result) {
+  while ((result = (getline line < path)) > 0) {
+    if (split(line, cells, FS) < 2 || cells[1] in context) fail("invalid run context")
+    context[cells[1]] = cells[2]
+  }
+  if (result < 0) fail("missing run context")
+  close(path)
+  if (!digest(translator_q) || !digest(checker_q) ||
+      !same_q(translator_q, context["translator_q"]) || !same_q(checker_q, context["checker_q"]) ||
+      !same_q(modules_q, context["modules_q"]) || !same_q(dependencies_q, context["dependencies_q"]) ||
+      !same_q(manifest_q, context["export_manifest_q"]))
+    fail("run context disagrees with the requested export or tools")
+}
+function read_modules(path,    line, cells, result, m, stem, home) {
+  header(path, "order\tmodule\tvo_q\tstatus\trc\tdk\tdk_q\tlog\tlog_q\tmessage")
+  while ((result = (getline line < path)) > 0) {
+    if (split(line, cells, FS) != 10) fail("invalid producer module row")
+    m = cells[2]
+    stem = m
+    gsub(/[._]/, "__", stem)
+    home = stem
+    gsub(/__/, ".", home)
+    if (cells[1] != ++modules || m !~ /^Coq\.[A-Za-z0-9_.]+$/ ||
+        m in order || stem in stems || home in homes || !digest(cells[3]) || !digest(cells[9]))
+      fail("invalid producer identity for " m)
+    module_at[modules] = m
+    order[m] = modules
+    stems[stem] = m
+    homes[home] = m
+    stem_of[m] = stem
+    home_of[m] = home
+    vo_q[m] = cells[3]
+    producer_status[m] = cells[4]
+    producer_rc[m] = cells[5]
+    dk_path[m] = cells[6]
+    dk_q[m] = cells[7]
+    producer_log_q[m] = cells[9]
+    producer_message[m] = cells[10]
+    if (cells[4] == "exported") {
+      if (cells[5] != "0" || cells[6] != "export/" stem ".dk" || !digest(cells[7]))
+        fail("invalid produced .dk identity for " m)
+      exported++
+    } else {
+      if (cells[4] !~ /^(coqine_refused|coq_load_refused|producer_limit)$/ ||
+          !failed(cells[5]) || cells[6] != "-" || cells[7] != "-")
+        fail("invalid producer refusal for " m)
+      producer_count[cells[4]]++
+    }
+  }
+  if (result < 0 || modules == 0) fail("empty or unreadable producer module list")
+  close(path)
+}
+function read_dependencies(path,    line, cells, result, m, d) {
+  header(path, "module\tdependency")
+  while ((result = (getline line < path)) > 0) {
+    if (split(line, cells, FS) != 2) fail("invalid producer dependency row")
+    m = cells[1]
+    d = cells[2]
+    if (!(m in order) || !(d in order) || order[d] >= order[m] || (m,d) in imports)
+      fail("invalid producer dependency " m " -> " d)
+    imports[m,d] = 1
+  }
+  if (result < 0) fail("unreadable producer dependencies")
+  close(path)
+}
+function read_digests(path,    line, cells, result, m) {
+  while ((result = (getline line < path)) > 0) {
+    if (split(line, cells, FS) != 3 || !(cells[1] in stems) || !digest(cells[3]))
+      fail("unexpected module ledger " line)
+    m = stems[cells[1]]
+    if ((m,cells[2]) in ledger_q) fail("duplicate ledger for " m)
+    ledger_q[m,cells[2]] = cells[3]
+  }
+  if (result < 0) fail("unreadable ledger digests")
+  close(path)
+}
+function read_check(m, path,    line, extra, cells, result, status, rc1, rc2) {
+  result = (getline line < path)
+  if (result < 0) {
+    close(path)
+    if (producer_status[m] != "exported") {
+      module_status[m] = module_class[m] = producer_status[m]
+      module_detail[m] = producer_message[m]
+    } else if (mode == "sample") {
+      module_status[m] = "not_sampled"
+      missing_receipts++
+    } else fail("missing terminal module receipt for " m)
+    return
+  }
+  if (result != 1 || line != check_header || (getline line < path) != 1 ||
+      (getline extra < path) != 0 || split(line, cells, FS) != 39)
+    fail("invalid checker receipt in " path)
+  close(path)
+  if (cells[1] != order[m] || cells[2] != m || !same_q(cells[6], dk_q[m]) ||
+      cells[29] != producer_rc[m] || !same_q(cells[30], producer_log_q[m]))
+    fail("checker receipt does not match producer for " m)
+  check_row[m] = line
+  status = module_status[m] = cells[3]
+  module_class[m] = cells[4]
+  module_detail[m] = cells[31]
+  if (producer_status[m] != "exported") {
+    if (status != producer_status[m] || cells[12] != "-" || cells[7] != "-" ||
+        cells[8] != "-" || cells[9] != "-" || cells[32] != "-" ||
+        !same_q(cells[30], ledger_q[m,"producer.log"]))
+      fail("invalid producer refusal receipt for " m)
+    return
+  }
+  receipts++
+  module_count[status]++
+  if (!natural(cells[5])) fail("missing source bytes for " m)
+  source_bytes += cells[5]
+  rc1 = cells[8]
+  rc2 = cells[9]
+  if (status ~ /^inventory_(refused|limit)$/) {
+    if (cells[12] != "-" || cells[7] != "-" || rc1 != "-" || rc2 != "-" ||
+        !failed(cells[32]) || !named_class(module_class[m])) fail("invalid inventory failure for " m)
+    unknown_sources++
+    return
+  }
+  if (cells[32] != "0" || !natural(cells[12]) || !digest(cells[35]) ||
+      !same_q(cells[35], ledger_q[m,"inventory.tsv"]))
+    fail("source inventory does not match checker receipt for " m)
+  expected_sources[m] = cells[12] + 0
+  if (status ~ /^(dual_checked|no_candidates|checker_refused|checker_limit)$/) {
+    if (cells[7] != "0" || !natural(cells[10]) || !digest(cells[19]) ||
+        !digest(cells[21]) || !digest(cells[39]) ||
+        !same_q(cells[19], ledger_q[m,"translation.tsv"]) ||
+        !same_q(cells[20], ledger_q[m,"candidates.ndjson"]) ||
+        !same_q(cells[39], ledger_q[m,"prefix.sha256"]))
+      fail("completed translator ledger does not match checker receipt for " m)
+    if (status != "no_candidates" &&
+        (!same_q(cells[25], ledger_q[m,"con-leche.log"]) ||
+         !same_q(cells[27], ledger_q[m,"lean4lean.log"])))
+      fail("checker logs do not match stream receipt for " m)
+    if (status == "dual_checked" && (rc1 != "0" || rc2 != "0" || cells[10] == "0" ||
+        !digest(cells[20]) || !digest(cells[25]) || !digest(cells[27])))
+      fail("invalid dual admission for " m)
+    if (status == "no_candidates" && (cells[10] != "0" || rc1 != "-" || rc2 != "-"))
+      fail("invalid empty candidate receipt for " m)
+    if (status ~ /^checker_/ && (cells[10] == "0" || !(failed(rc1) || failed(rc2)) ||
+        !named_class(module_class[m]))) fail("invalid checker failure for " m)
+    expected_candidates[m] = cells[10] + 0
+    return
+  }
+  if (status !~ /^translator_(refused|limit)$/ || !failed(cells[7]) ||
+      rc1 != "-" || rc2 != "-" || !named_class(module_class[m]))
+    fail("unknown module outcome for " m ": " status)
+}
+function check_translation_row(m, cells, identity, row) {
+  if (cells[1] != row || cells[2] != identity[2] || cells[3] != identity[3] ||
+      cells[4] != identity[4] || !same_q(cells[9], identity[5]) ||
+      !natural(cells[5]) || cells[10] != identity[6])
+    fail("translation identity disagrees with source inventory at " m ":" row)
+  if (cells[6] == "candidate" && (cells[7] != "-" || !named_class(cells[8])))
+    fail("invalid candidate row at " m ":" row)
+  if (cells[6] != "candidate" && (cells[6] != "class" || !named_class(cells[7])))
+    fail("invalid translation refusal at " m ":" row)
+  if (cells[7] == "dependency" && (index(cells[8], "dependency: ") != 1 || length(cells[8]) <= 12))
+    fail("dependency refusal has no target at " m ":" row)
+}
+function read_rows(m, inventory, translation,    row, candidates, line, cells, identity, result, i, target, complete_ledger) {
+  complete_ledger = m in expected_candidates
+  header(inventory, inventory_header)
+  if (complete_ledger) header(translation, translation_header)
+  first_row[m] = total + 1
+  while ((result = (getline line < inventory)) > 0) {
+    row++
+    if (split(line, identity, FS) != 6 || identity[1] !~ /^[1-9][0-9]*$/ ||
+        identity[1] != row || identity[2] != stem_of[m] || !length(identity[3]) ||
+        !natural(identity[4]) || identity[4] == "0" || !digest(identity[5]) ||
+        !named_class(identity[6])) fail("invalid source row at " m ":" row)
+    i = ++total
+    source_module[i] = m
+    source_bytes_of[i] = identity[4] + 0
+    declaration[i] = identity[3]
+    declaration_q[i] = identity[5]
+    target = identity[6]
+    if (target in actual) fail("duplicate declaration target " target)
+    actual[target] = i
+    if (complete_ledger) {
+      if ((getline line < translation) != 1 || split(line, cells, FS) != 10)
+        fail("invalid translation columns at " m ":" row)
+      check_translation_row(m, cells, identity, row)
+    }
+    if (!complete_ledger) {
+      class_of[i] = "module." module_status[m]
+      module_root[i] = m
+      unchecked[i] = 1
+      not_checked++
+      unchecked_in[m]++
+    } else if (cells[6] == "candidate") {
+      candidates++
+      if (cells[8] != target && (!(cells[8] in alias) ||
+          (accepted[alias[cells[8]]] && module_status[m] != "dual_checked"))) alias[cells[8]] = i
+      if (module_status[m] == "dual_checked") {
+        accepted[i] = 1
+        admitted++
+        admitted_in[m]++
+      } else {
+        class_of[i] = "module." module_class[m]
+        module_root[i] = m
+        unchecked[i] = 1
+        not_checked++
+        unchecked_in[m]++
+      }
+    } else {
+      class_of[i] = cells[7]
+      if (cells[7] == "dependency") prefix[i] = substr(cells[8], 13)
+      named++
+      named_in[m]++
+    }
+  }
+  if (result < 0 || row + 0 != expected_sources[m]) fail("source denominator changed for " m)
+  close(inventory)
+  if (complete_ledger) {
+    if ((getline line < translation) != 0 || candidates + 0 != expected_candidates[m])
+      fail("translator coverage or candidate count changed for " m)
+    close(translation)
+  }
+}
+function related(m, d) { return m == d || (m,d) in imports }
+function prefix_module(name,    base) {
+  base = name
+  while (sub(/\.[^.]+$/, "", base)) if (base in homes) return homes[base]
+  return ""
+}
+function prefix_row(name, m,    r, family) {
+  r = actual[name]
+  if (r && !accepted[r] && related(m, source_module[r])) return r
+  family = name
+  if (sub(/\.(casesOn|below|brecOn)$/, "", family)) {
+    r = actual[family]
+    if (r && !accepted[r] && related(m, source_module[r])) return r
+  }
+  r = alias[name]
+  if (r && !accepted[r] && related(m, source_module[r])) return r
+  return 0
+}
+function mark_roots(    i, parent, m, d) {
+  for (i = 1; i <= total; i++) {
+    if (accepted[i]) continue
+    if (prefix[i] == "" || prefix[i] == "-") {
+      root[i] = i
+      continue
+    }
+    m = source_module[i]
+    parent = prefix_row(prefix[i], m)
+    if (parent) {
+      edge[i] = parent
+      continue
+    }
+    d = prefix_module(prefix[i])
+    if (d != "" && related(m, d) && !(d in expected_candidates)) {
+      module_root[i] = d
+      class_of[i] = "module." module_status[d]
+    } else class_of[i] = "constant.admitted_prefix"
+    root[i] = i
+  }
+}
+function resolve(i,    j, size) {
+  j = i
+  size = 0
+  while (!root[j]) {
+    if (visiting[j] == i)
+      fail("declaration dependency cycle at " source_module[j] "." declaration[j] ": " prefix[j])
+    visiting[j] = i
+    chain[++size] = j
+    j = edge[j]
+  }
+  while (size) root[chain[size--]] = root[j]
+}
+function class_row(i,    r, kind, basis, relation) {
+  r = root[i]
+  kind = class_of[r]
+  affected[kind]++
+  relation = i == r && !(r in module_root) ? "direct" : "dependent"
+  if (relation == "direct") {
+    direct_count[kind]++
+    basis = smallest_root[kind]
+    if (!basis || source_bytes_of[i] < source_bytes_of[basis]) smallest_root[kind] = i
+  } else dependent_count[kind]++
+  basis = smallest_row[kind]
+  if (!basis || source_bytes_of[i] < source_bytes_of[basis]) smallest_row[kind] = i
+  return relation
+}
+function emit_rows(m, dir,    row, line, cells, result, i, r, status, kind, relation, basis, base_decl, base_q, has_translation, path, cls, detail, target, us, candidate_target) {
+  has_translation = m in expected_candidates
+  path = dir (has_translation ? "/translation.tsv" : "/inventory.tsv")
+  header(path, has_translation ? translation_header : inventory_header)
+  while ((result = (getline line < path)) > 0) {
+    split(line, cells, FS)
+    i = first_row[m] + row++
+    status = "accepted"
+    kind = relation = basis = base_decl = base_q = "-"
+    if (!accepted[i]) {
+      status = unchecked[i] ? "unchecked" : "class"
+      r = root[i]
+      kind = class_of[r]
+      relation = class_row(i)
+      if (r in module_root) basis = module_root[r]
+      else {
+        basis = source_module[r]
+        base_decl = declaration[r]
+        base_q = declaration_q[r]
+      }
+    }
+    cls = has_translation ? cells[7] : "-"
+    detail = has_translation ? (cells[6] == "class" ? cells[8] : "-") : module_detail[m]
+    target = has_translation ? cells[10] : cells[6]
+    us = has_translation ? cells[5] : "-"
+    candidate_target = has_translation && cells[6] == "candidate" ? cells[8] : "-"
+    print order[m], m, dk_q[m], cells[1], declaration[i], source_bytes_of[i], declaration_q[i], translator_q, checker_q, \
+      status, kind, relation, basis, base_decl, base_q, (prefix[i] == "" ? "-" : prefix[i]), \
+      cls, detail, target, us, candidate_target > class_table
+  }
+  if (result < 0 || row + 0 != expected_sources[m]) fail("translation ledger changed during join for " m)
+  close(path)
+}
+function emit_module(m,    cells, count, status, ck) {
+  if (m in check_row) split(check_row[m], cells, FS)
+  else for (ck = 1; ck <= 39; ck++) cells[ck] = "-"
+  count = m in expected_sources ? expected_sources[m] : "-"
+  status = module_status[m]
+  print order[m], m, vo_q[m], producer_status[m], producer_rc[m], dk_path[m], dk_q[m], producer_log_q[m], \
+    status, (module_class[m] == "" ? "-" : module_class[m]), \
+    (module_detail[m] == "" ? "-" : module_detail[m]), cells[5], count, cells[10], \
+    admitted_in[m]+0, named_in[m]+0, unchecked_in[m]+0, cells[11], cells[7], cells[8], cells[9], \
+    cells[13], cells[14], cells[15], cells[16], cells[17], cells[18], cells[19], cells[20], \
+    cells[21], cells[22], cells[25], cells[27], cells[32], cells[33], cells[34], cells[35], cells[38], cells[39] > module_table
+}
+function metric(name, value) { print name, value > summary }
+BEGIN {
+  OFS = "\t"
+  read_context(out "/meta/run-context.tsv")
+  read_modules(producer "/modules.tsv")
+  read_dependencies(producer "/dependencies.tsv")
+  read_digests(stage "/ledger-digests.tsv")
+  check_header = "order\tmodule\tstatus\tclass\tsource_bytes\tdk_q\ttranslation_rc\tcon_leche_rc\tlean4lean_rc\tcandidates\tblocked_dependency\tsource_rows\ttranslation_seconds\ttranslation_peak_bytes\tcon_leche_seconds\tcon_leche_peak_bytes\tlean4lean_seconds\tlean4lean_peak_bytes\ttranslation_q\tcandidates_q\tsnapshot_q\tpremises_q\ttranslate_log_q\ttranslate_time_q\tcon_leche_log_q\tcon_leche_time_q\tlean4lean_log_q\tlean4lean_time_q\tproducer_rc\tproducer_log_q\tdetail\tinventory_rc\tinventory_seconds\tinventory_peak_bytes\tinventory_q\tinventory_log_q\tinventory_time_q\tmissing_dependencies_q\tprefix_q"
+  inventory_header = "row\tmodule\tdeclaration\tbytes\tdeclaration_q\ttarget"
+  translation_header = "row\tmodule\tdeclaration\tbytes\tus_lower\tstatus\tclass\ttarget_or_detail\tdeclaration_q\ttarget"
+  class_table = stage "/class-table.tsv"
+  module_table = stage "/module-table.tsv"
+  summary = stage "/summary.tsv"
+  classes = stage "/classes.unsorted"
+  for (number = 1; number <= modules; number++) {
+    m = module_at[number]
+    path = out "/" stem_of[m]
+    read_check(m, path "/check.tsv")
+    if (m in expected_sources) read_rows(m, path "/inventory.tsv", path "/translation.tsv")
+  }
+  if (!receipts) fail("no exported module receipts")
+  mark_roots()
+  for (i = 1; i <= total; i++) if (!accepted[i]) resolve(i)
+  print "order", "module", "dk_q", "row", "declaration", "bytes", "declaration_q", \
+    "translator_q", "checker_q", "status", "class", "relation", "root_module", "root_declaration", \
+    "root_declaration_q", "prefix_target", "translation_class", "detail", "target", "us_lower", "candidate_target" > class_table
+  print "order", "module", "vo_q", "producer_status", "producer_rc", "dk", "dk_q", "producer_log_q", \
+    "status", "class", "detail", "source_bytes", "source_rows", "candidates", "admitted", "named", \
+    "unchecked", "blocked_dependency", "translation_rc", "con_leche_rc", "lean4lean_rc", \
+    "translation_seconds", "translation_peak_bytes", "con_leche_seconds", "con_leche_peak_bytes", \
+    "lean4lean_seconds", "lean4lean_peak_bytes", "translation_q", "candidates_q", "snapshot_q", \
+    "premises_q", "con_leche_log_q", "lean4lean_log_q", "inventory_rc", "inventory_seconds", \
+    "inventory_peak_bytes", "inventory_q", "missing_dependencies_q", "prefix_q" > module_table
+  for (number = 1; number <= modules; number++) {
+    m = module_at[number]
+    emit_module(m)
+    if (m in expected_sources) emit_rows(m, out "/" stem_of[m])
+  }
+  printf "%s", "" > classes
+  for (kind in affected) {
+    i = smallest_row[kind]
+    r = smallest_root[kind]
+    print kind, affected[kind], direct_count[kind]+0, dependent_count[kind]+0, \
+      source_bytes_of[i], source_module[i], declaration[i], declaration_q[i], \
+      (r ? source_bytes_of[r] : "-"), (r ? source_module[r] : "-"), \
+      (r ? declaration[r] : "-"), (r ? declaration_q[r] : "-") > classes
+  }
+  complete = (mode == "full" && !missing_receipts && !unknown_sources && !not_checked)
+  metric("metric", "value")
+  metric("mode", mode)
+  metric("classification_complete", complete+0)
+  metric("translator_q", translator_q)
+  metric("checker_q", checker_q)
+  metric("modules_q", modules_q)
+  metric("dependencies_q", dependencies_q)
+  metric("export_manifest_q", manifest_q)
+  metric("modules", modules)
+  metric("exported_modules", exported+0)
+  metric("producer_coqine_refused", producer_count["coqine_refused"]+0)
+  metric("producer_coq_load_refused", producer_count["coq_load_refused"]+0)
+  metric("producer_limit", producer_count["producer_limit"]+0)
+  metric("exported_module_receipts", receipts+0)
+  metric("exported_modules_not_sampled", missing_receipts+0)
+  metric("exported_modules_unknown_declarations", unknown_sources+0)
+  metric("source_bytes_in_receipts", source_bytes+0)
+  metric("declaration_denominator", unknown_sources ? "-" : total+0)
+  metric("declarations_with_rows", total+0)
+  metric("declarations_dual_admitted", admitted+0)
+  metric("declarations_named", named+0)
+  metric("declarations_unchecked", not_checked+0)
+  if (admitted + named + not_checked != total) fail("declaration partition is incomplete")
+  exit 0
+}'
+
+tab=$(printf '\t')
+{
+  printf 'class\taffected\tdirect\tdependent\tsmallest_bytes\tsmallest_module\tsmallest_declaration\tsmallest_q\tsmallest_root_bytes\tsmallest_root_module\tsmallest_root_declaration\tsmallest_root_q\n'
+  sort -t "$tab" -k2,2nr -k1,1 "$stage/classes.unsorted"
+} > "$stage/classes.tsv"
+for table in class-table classes module-table summary; do
+  mv "$stage/$table.tsv" "$out/$table.tsv"
+done
+cat "$out/summary.tsv"
+if test "$mode" = full && awk -F '\t' '$1 == "classification_complete" {exit $2 == 0 ? 0 : 1}' "$out/summary.tsv"; then
+  exit 2
+fi

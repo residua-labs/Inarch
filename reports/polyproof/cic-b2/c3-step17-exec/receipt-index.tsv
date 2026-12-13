@@ -1,0 +1,8 @@
+artifact	sha256
+chain.tsv	d4425e6eb7036ead6de34912d02982bb9a60509ab11bfdb0ea2919d371a5fa10
+stdlib-compare.tsv	5f7b2d4c56dfa1910461f86b441202c8e597e77c18503cc2018f0d1725df68b4
+step.tsv	67a3d44f20f8bbb39eb180338cd14b41f05c4db769ff369e22e14aada9f45005
+job coq-c3-step17-exec-c20261211-145808-5338-20261211-145809-5873
+remote_rc 0
+rounds 1
+copyback out/step17-c3receipt

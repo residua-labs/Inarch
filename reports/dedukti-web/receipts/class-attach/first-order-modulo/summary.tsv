@@ -1,0 +1,2 @@
+library_id	files	theory_q	constants	rules	ho_rules	records_total	records_admitted	records_refused	e1_admitted	e1_sample	composed	e1_mutants_refused	refusals	records_table_q
+D23_gdv_tstp	10	22f3f5f56fdecdb73f3c290fc28780d49e085f9f061ff120f73e633cffc81ad0	233	2	0	18	18	0	8	8	1	4/4	none	4c22cff9382acf23525f8ecfd03ca412889e76410a42e3fba17cfcca31ea35f8

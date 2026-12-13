@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Index the pinned HOL Light partitions for the two-pass statement cut."""
+import csv
+import hashlib
+import mmap
+from pathlib import Path
+import re
+import sys
+
+
+def get_expected(report):
+    row_pattern = re.compile(
+        r"^\| `(\d+)` \| `(\d+)\.\.(\d+)` \| `([\d,]+)` \| `([\d,]+)`"
+        r" \| `\d+` \(`[\d,]+`\) \| `([0-9a-f]{16})` \| `([0-9a-f]{16})`",
+        re.MULTILINE,
+    )
+    expected = []
+    for part, lo, hi, records, declarations, input_q, stream_q in row_pattern.findall(
+        report.read_text()
+    ):
+        expected.append(
+            (int(part), int(lo), int(hi), int(records.replace(",", "")),
+             int(declarations.replace(",", "")), input_q, stream_q)
+        )
+    if [row[0] for row in expected] != list(range(1, 129)):
+        raise ValueError("historical report does not contain the complete part table")
+    return expected
+
+
+def catalogue_witnesses(pass_a):
+    match = re.search(
+        r"def catalogueWitnessIds : List Nat :=\s*\[([\d,\s]+)\]", pass_a.read_text()
+    )
+    if match is None:
+        raise ValueError("catalogue witness IDs were not found in PassA")
+    ids = set(map(int, re.findall(r"\d+", match.group(1))))
+    if len(ids) != 19:
+        raise ValueError("unexpected number of HOL type-definition witnesses")
+    return ids
+
+
+def index(parts, pins, report, pass_a, output):
+    expected = get_expected(report)
+    with pins.open(newline="") as handle:
+        digests = list(csv.DictReader(handle, delimiter="\t"))
+    if [int(row["part"]) for row in digests] != list(range(1, 129)):
+        raise ValueError("part digest table must list every part in order")
+
+    output.mkdir()
+    export_ids = catalogue_witnesses(pass_a)
+    root_pattern = re.compile(rb"thm lem([0-9]+)\s*:")
+    reference_pattern = re.compile(rb"lem([0-9]+)")
+    identifier_bytes = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_")
+    stream_pins = {
+        1: "ce431c301d47e1788cec6b25a1dc9e8bf32c7aa88efe2e3ab85629d293d1b7b0",
+        2: "dbb4af654119b02d4c21acf8618a86e3a3dd38402ee32184326aaaa6942dd6ad",
+    }
+    with (output / "parts.tsv").open("w", newline="") as rows:
+        writer = csv.writer(rows, delimiter="\t", lineterminator="\n")
+        for row, digest in zip(expected, digests):
+            part, lo, hi, count, declarations, input_q, stream_q = row
+            stem = parts / f"{part:03d}" / f"dedukti_hol_full_part_{part}"
+            for suffix, key in (
+                ("_type_abbrevs.dk", "type_abbrevs_q"),
+                ("_term_abbrevs.dk", "term_abbrevs_q"),
+                (".dk", "dk_q"),
+            ):
+                path = stem.with_name(stem.name + suffix)
+                with path.open("rb") as handle, mmap.mmap(
+                    handle.fileno(), 0, access=mmap.ACCESS_READ
+                ) as source:
+                    if hashlib.sha256(source).hexdigest() != digest[key]:
+                        raise ValueError(f"{path}: part digest mismatch")
+                    export_ids.update(
+                        pid for match in reference_pattern.finditer(source)
+                        if (not match.start() or source[match.start() - 1] not in identifier_bytes)
+                        and (match.end() == len(source) or source[match.end()] not in identifier_bytes)
+                        and (pid := int(match[1])) < lo
+                    )
+                    if suffix == ".dk":
+                        roots = [
+                            int(match[1]) for match in root_pattern.finditer(source)
+                            if not match.start() or source[match.start() - 1] == 10
+                        ]
+            if len(roots) != count or roots != sorted(set(roots)) or (
+                roots and (roots[0] < lo or hi < roots[-1])
+            ):
+                raise ValueError(f"{stem}: expected {count} ordered roots, got {len(roots)}")
+            (output / f"{part:03d}.roots").write_text("".join(f"{root}\n" for root in roots))
+            writer.writerow((
+                part, lo, hi, count, declarations, input_q, stream_pins.get(part, stream_q)
+            ))
+            if part % 16 == 0:
+                print(f"HOL_PART_INDEX parts={part} export_ids={len(export_ids)}", flush=True)
+    (output / "export-ids.txt").write_text("".join(f"{pid}\n" for pid in sorted(export_ids)))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 6:
+        sys.exit("usage: index-hol-batch.recipe PARTS PART_DIGESTS HISTORICAL_REPORT PASS_A NEW_INDEX")
+    index(*(Path(arg) for arg in sys.argv[1:]))

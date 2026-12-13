@@ -1,0 +1,32 @@
+// provenance: esmeta@e7f40a8742725884f3bdb31ad17bd70efedfa71f via producer
+@main def main() = {
+  let sym = (record [Symbol] {"Description": "hello"})
+  print (typeof sym)
+  print (typeof (record [Object]))
+  print (typeof (record [Int8Array]))
+  print (typeof (list []))
+  print (typeof (map[String, Number]))
+  print (typeof (record [CompletionRecord]))
+  print (typeof (record [SymbolObject]))
+  @Undefined = "Undefined"
+  @Null = "Null"
+  @Boolean = "Boolean"
+  @Number = "Number"
+  @String = "String"
+  @Symbol = "Symbol"
+  @BigInt = "BigInt"
+  @Object = "Object"
+  @EXECUTION_STACK = (list [(record {"Realm": (record {"Intrinsics": (map[String, Record[OrdinaryObject]] {"%Symbol.prototype%" -> (record [OrdinaryObject])})})})])
+  call result = clo<"ToObject">(sym)
+  print (typeof result.Value)
+  print (= result.Value.SymbolData sym)
+  print (== (* (/ 1 3) 3) 1)
+  print (/ 3 6)
+  print (/ -3 24)
+  print (** 1.0f NaN)
+  print (** -1.0f +NUM_INF)
+  print (** 2.0f -0.5f)
+  print (** 0.9999999999999999f -1.0f)
+  print (** -0.001f -3.0f)
+  print (** 2.0f 32.0f)
+}

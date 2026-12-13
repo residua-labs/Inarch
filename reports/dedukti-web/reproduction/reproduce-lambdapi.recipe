@@ -1,0 +1,151 @@
+#!/bin/sh
+set -eu
+export LC_ALL=C
+recipe_dir=$(dirname "$(realpath "$0")")
+lp=$(command -v lambdapi)
+if [ "${1:-}" = --row ]; then
+  [ "$#" -eq 4 ]
+  archive=$2
+  out=$3
+  name=$4
+  work="$out/source/$name"
+  modules="$out/modules/$name"
+  mkdir -p "$work" "$modules"
+  export WHY3DATA="$out/why3/share" WHY3LOADPATH="$out/why3/stdlib"
+  unpack() {
+    mkdir -p "$2"
+    tar -xzf "$archive/$1" --strip-components=1 -C "$2"
+  }
+  export_dk() {
+    root=$1
+    package=$2
+    destination=$3
+    shift 3
+    (
+      cd "$package"
+      for source do
+        "$lp" export -v 0 -w --no-colors -o dk --lib-root "$root" "$source" >"$modules/$destination${source%.lp}.dk"
+      done
+    )
+  }
+  prep_library() {
+    root=$1
+    package=$2
+    (
+      cd "$package"
+      for pass in 1 2 3 4 5 6 7 8 9 10; do
+        pending=0
+        for source in ./*.lp; do
+          [ -f "${source%.lp}.lpo" ] && continue
+          if ! "$lp" check -v 0 --no-colors --lib-root "$root" -c "$source"; then
+            pending=$((pending + 1))
+          fi
+        done
+        [ "$pending" -gt 0 ] || exit 0
+      done
+      exit 1
+    )
+  }
+  case "$name" in
+    L13_lambdapi_stdlib)
+      unpack lambdapi-stdlib-1.1.0.tar.gz "$work/Stdlib"
+      rm "$work/Stdlib/lambdapi.pkg"
+      (
+        cd "$work/Stdlib"
+        prep_library "$work" "$PWD"
+        export_dk "$work" "$PWD" Stdlib_ *.lp
+      )
+      ;;
+    D20_lambdapi_zenon)
+      unpack lambdapi-stdlib-1.2.0.tar.gz "$work/Stdlib"
+      unpack lambdapi_logics.tar.gz "$work/Logic"
+      rm "$work/Stdlib/lambdapi.pkg" "$work/Logic/Zenon/lambdapi.pkg"
+      export_dk "$work" "$work/Stdlib" Stdlib_ Bool.lp Classic.lp Epsilon.lp Eq.lp FOL.lp Prop.lp Set.lp
+      (
+        cd "$work/Logic/Zenon"
+        export_dk "$work" "$PWD" Logic_Zenon_ *.lp
+      )
+      ;;
+    D21_goeland_nd)
+      unpack goeland.tar.gz "$work/upstream"
+      mkdir -p "$work/Logic"
+      mv "$work/upstream/LambdaPi" "$work/Logic/Goeland"
+      rm "$work/Logic/Goeland/lambdapi.pkg"
+      (
+        cd "$work/Logic/Goeland"
+        export_dk "$work" "$PWD" Logic_Goeland_ *.lp
+      )
+      ;;
+    D26_b_in_dedukti)
+      unpack b_in_dedukti.tar.gz "$work/B"
+      rm "$work/B/lambdapi.pkg"
+      export_dk "$work" "$work/B" B_ b.lp syntax.lp
+      ;;
+    D27_evb2lp_cantor)
+      unpack evb2lp.tar.gz "$work/upstream"
+      root="$work/upstream/EventB2Lambdapi"
+      rm "$root/lib/lambdapi.pkg" "$root/meta/lambdapi.pkg"
+      export_dk "$root" "$root/lib" lib_ Bool.lp Classic.lp Comp.lp Epsilon.lp Eq.lp FOL.lp FunExt.lp HOL.lp Impred.lp Option.lp Prod.lp Prop.lp PropExt.lp Set.lp String.lp
+      export_dk "$root" "$root/meta" meta_ mFOL.lp meta.lp
+      ;;
+    D28_mm2dk_shallow)
+      unpack mm2dk_examples.tar.gz "$work/upstream"
+      mkdir "$work/MM"
+      cp "$work/upstream/000_STDLIB/Shallow/peano-shallow-by-hand.lp" "$work/MM/peano_shallow.lp"
+      cp "$work/upstream/000_STDLIB/Shallow/ql-shallow-by-hand.lp" "$work/MM/ql_shallow.lp"
+      export_dk "$work" "$work/MM" MM_ peano_shallow.lp ql_shallow.lp
+      ;;
+    D29_mml2lambdapi)
+      unpack mml2lambdapi.tar.gz "$work/upstream"
+      mv "$work/upstream/lp" "$work/mml"
+      rm "$work/mml/lambdapi.pkg"
+      export_dk "$work" "$work/mml" mml_ predicatelogic.lp
+      ;;
+    D30_kamelo_imp)
+      unpack kamelo.tar.gz "$work/upstream"
+      mv "$work/upstream/example/IMP-DICO" "$work/sem_root"
+      rm "$work/sem_root/lambdapi.pkg"
+      export_dk "$work" "$work/sem_root" IMP_DICO_ imp-dico.lp sum.lp
+      mv "$modules/IMP_DICO_imp-dico.dk" "$modules/IMP_DICO_imp_dico.dk"
+      for module in "$modules/"*.dk; do
+        sed -e 's/{|sem_root_imp-dico|}/IMP_DICO_imp_dico/g' \
+            -e 's/sem_root_imp_dico/IMP_DICO_imp_dico/g' \
+            -e 's/sem_root_imp-dico/IMP_DICO_imp_dico/g' "$module" >"$module.normalized"
+        mv "$module.normalized" "$module"
+      done
+      ;;
+    *) printf 'unknown Lambdapi attachment %s\n' "$name" >&2; exit 2 ;;
+  esac
+  exit
+fi
+if [ "$#" -lt 2 ]; then
+  printf 'usage: sh reproduce-lambdapi.recipe ARCHIVE_DIR NEW_OUTPUT [LIBRARY_ID ...]\n' >&2
+  exit 2
+fi
+archive=$(realpath "$1")
+mkdir "$2"
+out=$(realpath "$2")
+shift 2
+if [ "$#" -eq 0 ]; then
+  set -- L13_lambdapi_stdlib D20_lambdapi_zenon D21_goeland_nd D26_b_in_dedukti \
+    D27_evb2lp_cantor D28_mm2dk_shallow D29_mml2lambdapi D30_kamelo_imp
+fi
+mkdir -p "$out/why3" "$out/logs"
+printf '%s  %s\n' 5763e0cab2e6a09f7a87e151ccb517c0cac6cd059c492078550fc772934e6f9e "$lp" | sha256sum -c
+(cd "$archive" && sha256sum -c "$recipe_dir/lambdapi-archives.sha256")
+sha256sum "$lp" >"$out/lambdapi.sha256"
+"$lp" --version
+tar -xzf "$archive/why3-1.5.1.tar.gz" --strip-components=1 -C "$out/why3"
+printf 'library_id\tmodules_equal\tmodules_expected\tstatus\n' >"$out/exports.tsv"
+for name do
+  status=0
+  sh "$0" --row "$archive" "$out" "$name" >"$out/logs/$name.log" 2>&1 || status=$?
+  awk -F '\t' -v id="$name" '$1 == id { print $3 "  " $2 }' "$recipe_dir/modules.tsv" >"$out/logs/$name.expected"
+  total=$(wc -l <"$out/logs/$name.expected" | tr -d ' ')
+  (cd "$out/modules/$name" && sha256sum -c "$out/logs/$name.expected") >"$out/logs/$name.q" 2>&1 || status=1
+  equal=$(awk '/: OK$/ {good++} END {print good+0}' "$out/logs/$name.q")
+  printf '%s\t%s\t%s\t%s\n' "$name" "$equal" "$total" "$status" >>"$out/exports.tsv"
+  [ "$status" -eq 0 ] || failed=1
+done
+cat "$out/exports.tsv"
+exit "${failed:-0}"

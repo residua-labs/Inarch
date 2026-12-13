@@ -1,0 +1,12 @@
+field	value
+library_q	2976504b058bb001829f3ddd92bea763f1bc8ef5bd162abc1420c7e5de5e0344
+tool_q	ee6ba74c4b35f09db0cc6029d8375d27cbf597b2d558257c3fe0a7babd34f2bb
+library	L07_verine
+source	https://raw.githubusercontent.com/Deducteam/dedukti.github.io/48c97b8248bf58df85519cb29831b193a4831185/data/libraries/verine.tar.gz
+control_job	graft-a2-class-witnesses-20261211-035355-92414
+result	139331/139331 definitions, 24/24 E1 witnesses
+checker	kocheck-0.4.2@22bfbdfc6d20502589c4c53369cf76ebcb1b8178 40d93016398954d58d032b18fcee350f54c45e06dfaf8aba2fee34b7287092da accepted the library
+records_q	dcc100af3825d7b657a4ca88f33e04656507809bff036b1b6b75c9d821fd226e
+theory_q	9b34c22b00e811e03ef83d5cad98de5aadd964355af1cd5cec21a9ae744472b6
+controls	4/4 mature Dedukti and 4/4 E1
+premise	GlobalWf

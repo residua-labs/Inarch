@@ -1,0 +1,38 @@
+#!/bin/sh
+# provenance: COQ-RSX-0 E2b via the E1 translator, compiled with Lean 4.36
+set -eu
+build=${1:?pass a build directory}
+target=${2:-sample}
+case "$target" in sample|stdlib) ;; *) exit 2 ;; esac
+export ELAN_TOOLCHAIN=leanprover/lean4:v4.36.0
+export LEAN_PATH="$build"
+
+mkdir -p "$build"
+dk=semantics/Rsx/FromDedukti
+cp "$dk/Reader.lean" "$dk/batch/ByteReader.lean" "$dk"/CoqE1/*.lean "$build/"
+cp rsdc/elab/oracle/lean4export/Export.rsd "$build/CoqE1Export.lean"
+
+if [ "$target" = stdlib ]; then
+  # Reproduce the reader used to measure the table, in the private build copy.
+  patch -s "$build/ByteReader.lean" < reports/polyproof/coq-e2b-byte-reader.patch
+  sed -e 's/let mut msg := ByteArray.mkEmpty total/let mut msg : ByteArray := ⟨Array.emptyWithCapacity total⟩/' \
+      -e 's/mkArray 64 0/Array.replicate 64 0/' "$dk/batch/Sha256.lean" > "$build/Sha256.lean"
+  # The finite-module probe and the stdlib driver reuse the same lowering.
+  sed '/^unsafe def main /,$d' "$build/Driver.lean" > "$build/CoqTranslation.lean"
+  sources='Reader ByteReader Decode CoqE1Export FixCalls FixSubterm Fix FixMatch Nested Lower Axioms Sha256 CoqTranslation TargetRecord NestedImage Stdlib'
+  binary=coq-stdlib
+else
+  sources='Reader ByteReader Decode CoqE1Export FixCalls FixSubterm Fix FixMatch Nested Lower Axioms Driver'
+  binary=coq-translate
+fi
+set --
+for source in $sources; do
+  lean --root="$build" -o "$build/$source.olean" -c "$build/$source.c" "$build/$source.lean"
+  set -- "$@" "$build/$source.c"
+done
+case $(uname -s) in
+  Darwin) set -- "$@" -Wl,-stack_size,0x20000000 ;;
+esac
+leanc -O2 -o "$build/$binary" "$@"
+lean --version
+sha256sum "$build/$binary" "$build"/*.lean

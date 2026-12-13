@@ -1,0 +1,9 @@
+artifact	sha256
+chain.tsv	4788cd9867056bb4564458b49a41e237ba3dad7be5c9102e14bb984b7fdf1d55
+stdlib-compare.tsv	0aa53c409ef7d3f4eec0a0eeb2af1162cf0207731c1c29d811aa55d257b1c9cb
+step.tsv	594a5a596c667d3451a5010ad9d8e32efc2f26183366d90369bda7222d91b312
+job	coq-c3-step18-exec-r4-20261211-130301-86466-20261211-130301-86565
+remote_rc	0
+rounds	1
+remote_wall_seconds	256
+copyback	out/step18-receipt

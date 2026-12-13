@@ -1,0 +1,2 @@
+library_id	files	theory_q	constants	rules	ho_rules	records_total	records_admitted	records_refused	e1_admitted	e1_sample	composed	e1_mutants_refused	refusals	records_table_q
+matita-cic	6	187ed2e2f8fef43d1f49cd055c53a723c2061a605c60eb65c5b5fbafec6c4140	260	248	1	356	356	0	24	24	1	4/4	none	454f8c807d8f2ec32325e9fbf783f615ea73d86e9f8a3179df28c27f55a8a5c5

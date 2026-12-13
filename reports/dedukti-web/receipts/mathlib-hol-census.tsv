@@ -1,0 +1,9 @@
+field	value
+library_q	c508f723bb98ad9d153998c325ce3656fcf957073b30e2f679f00e4e767c25b9
+tool_q	1540687fa01bbe8433cae59845eb2fdcb30f808716c29610a81bfdf2ca42f4b9
+mathlib	fc4f59e577feb1a4956671bc04ac18aaaf8cd842
+toolchain	leanprover/lean4:v4.36.0
+scope	9117 modules (8713 Mathlib-prefixed), 459592 theorems
+classes	33620 HOL fragment candidates, 113664 statement candidates, 312308 outside the statement fragment
+pilot_overlap	25460/25460 identical verdicts
+uncompressed_q	adfcaa8128599842f384f66c134a98fa63767840613d81155209bcdc9dc54716

@@ -1,0 +1,159 @@
+#!/bin/sh
+# Generate the whole HOL Light proof stream and its Dedukti parts from source.
+set -eu
+export LC_ALL=C
+if [ "$#" -ne 2 ]; then
+  printf 'usage: sh reproduce-whole-hol.recipe ARCHIVE_DIR NEW_OUTPUT\n' >&2
+  exit 2
+fi
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH='' cd -- "$here/../../.." && pwd)
+archives=$(CDPATH='' cd -- "$1" && pwd)
+mkdir "$2"
+output=$(CDPATH='' cd -- "$2" && pwd)
+export HOLLIGHT_DIR="$output/hol-light" HOL2DK_DIR="$output/hol2dk"
+mkdir "$HOLLIGHT_DIR" "$HOL2DK_DIR"
+base=dedukti_hol_full
+
+require_q() {
+  case "$1" in *[!a-f0-9]*) return 2;; esac
+  test "${#1}" -eq 64 || { printf 'invalid_sha256_pin %s\n' "$2" >&2; return 2; }
+  printf '%s  %s\n' "$1" "$2" | sha256sum -c -
+}
+
+test "$(ocamlc -version)" = 4.14.2
+test "$(ocamlfind query -format '%v' camlp5)" = 8.03.06
+test "$(ocamlfind query -format '%v' zarith)" = 1.14
+ocamlfind query camlp-streams >/dev/null
+require_q 0aa04c1cae3c470fe3b912c0124b3a8e243c5e0e871b2aba4726f095e9fcb6a8 "$archives/hol-light.tgz"
+require_q 91c2d06cb12e72f0401ae9db6058bd925feb71174e9b2f3b3c611306218b3906 "$archives/hol2dk.tgz"
+tar -xzf "$archives/hol-light.tgz" -C "$HOLLIGHT_DIR" --strip-components=1
+tar -xzf "$archives/hol2dk.tgz" -C "$HOL2DK_DIR" --strip-components=1
+
+(
+  cd "$HOL2DK_DIR"
+  # The source order returned by ocamldep names these executable modules.
+  sources=$(ocamldep -sort lib.ml fusion.ml xprelude.ml xlib.ml xproof.ml xfiles.ml xnames.ml xdk.ml xlp.ml main.ml)
+  ocamlopt -w -A -I +unix -I +str unix.cmxa str.cmxa $sources -o hol2dk
+  index_modules=$(ocamldep -sort lib.ml fusion.ml xprelude.ml xlib.ml xproof.ml)
+  cp "$repo/reports/mstnf-layers/step4/HOLProofIndex.ml" .
+  ocamlopt -w -A -I +unix -I +str unix.cmxa str.cmxa $index_modules HOLProofIndex.ml -o source-index
+  cp "$repo/proofs/polyproof/HolTypeDefinition.ml" .
+  catalogue_modules=$(ocamldep -sort lib.ml fusion.ml xprelude.ml xlib.ml xproof.ml xlp.ml xdk.ml)
+  # shellcheck disable=SC2086
+  ocamlopt -w -A -I +unix -I +str unix.cmxa str.cmxa $catalogue_modules HolTypeDefinition.ml -o type-catalogue
+)
+exporter="$HOL2DK_DIR/hol2dk"
+cd "$HOLLIGHT_DIR"
+HOLLIGHT_USE_MODULE=0 make bignum.cmo hol_loader.cmo pa_j.cmo > "$output/startup.log" 2>&1
+sh "$HOL2DK_DIR/patch" > "$output/patch.log"
+ocaml inline_load.ml hol_lib.ml dedukti_full_inlined.ml -omit-prelude > "$output/inline.log" 2>&1
+{
+  printf 'open Hol_loader;;\nopen Bignum;;\nlet dump_filename = Sys.getenv "DEDUKTI_HOL_PROOF_PATH";;\n'
+  cat dedukti_full_inlined.ml
+} > hol_lib_inlined.ml
+ocamlfind ocamlc -package zarith,str,unix -I . -w -A -c \
+  -pp 'camlp5r pa_lexer.cmo pa_extend.cmo q_MLast.cmo -I . pa_j.cmo' \
+  hol_lib_inlined.ml -o hol_lib.cmo > "$output/compile.log" 2>&1
+
+cat > "$base.ml" <<'ML'
+#use "hol.ml";;
+let () =
+let out = Stdlib.open_out_bin "dedukti_hol_full.database.tsv" in
+Stdlib.List.iter
+  (fun (name, theorem) -> Printf.fprintf out "%d\t%s\n" (index_of theorem) name)
+  !theorems;
+Stdlib.close_out out;;
+ML
+export HOLLIGHT_USE_MODULE=1 DEDUKTI_HOL_PROOF_PATH="$base.prf"
+"$exporter" dump-before-hol "$base.ml" > "$output/dump.log" 2>&1
+grep -Fx '8449914 proof steps' "$output/dump.log"
+grep -Fx '2897 named theorems' "$output/dump.log"
+
+"$exporter" print "$base.thm" | awk 'NR > 1 {print $1 "\t" $2}' > "$output/names.tsv"
+require_q 991047c27d1ff0ee71dfa05f5460f0399ea2be61f26f1274f2d4c4c0d39521da "$base.prf"
+require_q 8d730adc4f89f84610c5edbcb63fbdff2c746878ec429f57743bad8fc9bda678 "$base.nbp"
+require_q c43024f97c44c9e0373fb1b3165e4871c370af2ab6e0dcaec9ce8813e3cd0446 "$base.sig"
+require_q add646e2cd28cdeaa50cea00230f22879363f56329ae0679a8247098f033cd10 "$base.thm"
+require_q 727b40691ac5fa08130d009c654b791d61dcdabfccf94c0a4f78d267053e239e "$base.database.tsv"
+require_q 8fb870880ac34d71431f77d52c166ccbbc7fa479d15eb5e3e202f7d550f0385b "$output/names.tsv"
+
+"$exporter" pos "$base" > "$output/pos.log"
+"$exporter" use "$base" > "$output/use.log"
+require_q a39b7c41b370c9d3c15cbb4db8f8c1dba1f54e4c32f70a05915801a523b92be2 "$base.pos"
+require_q 63f067f029987d98e2f94c9326c6db17796f5d828c0ff89b6692f64a3a9e405c "$base.use"
+"$exporter" mk 128 "$base" > "$output/partition.log"
+require_q ec1d5688fe57d60d3256d47b04c0e7929b0b0af132aa908b0926d2145cf093d5 "$base.dg"
+# The makefile records the exporter invocation. The pinned partition ranges
+# below capture the arguments to every part command.
+sha256sum "$base.mk" > "$output/makefile.sha256"
+"$HOL2DK_DIR/source-index" "$base" "$output/source-index.bin" > "$output/source-index.log"
+require_q 4e02161911f10813d9297e4da4655acea90b5d9a5ddd8e2645a4249b20cc3d55 "$output/source-index.bin"
+
+awk '
+  BEGIN {next_start = 0}
+  $1 == "hol2dk" && $2 == "part" && $6 == "$(BASE).dk" {
+    if ($3 != ++parts || $4 != next_start || $5 < $4) exit 1
+    print $3, $4, $5
+    next_start = $5 + 1
+  }
+  END {if (parts != 128 || next_start != 8449914) exit 1}
+' "$base.mk" > "$output/parts.txt"
+cmp "$here/whole-hol-ranges.txt" "$output/parts.txt"
+printf 'WHOLE_HOL_PARTITION parts=128 raw_steps=8449914\n'
+
+mkdir "$output/parts"
+export REPLAY_HOL_OUTPUT="$output" REPLAY_HOL_BASE="$base"
+# Each process writes to its own directory and uses the same read-only indices.
+xargs -P 4 -n 3 sh -ec '
+  part=$1
+  tag=$(printf "%03d" "$part")
+  dir="$REPLAY_HOL_OUTPUT/parts/$tag"
+  mkdir "$dir"
+  cd "$dir"
+  base=$REPLAY_HOL_BASE
+  for ext in dg pos prf sig use; do
+    ln -s "$HOLLIGHT_DIR/$base.$ext" "$base.$ext"
+  done
+  "$HOL2DK_DIR/hol2dk" part "$part" "$2" "$3" "$base.dk" > export.log 2>&1
+' hol-part < "$output/parts.txt"
+
+digest() {
+  sha256sum "$1" | cut -d ' ' -f 1
+}
+{
+  printf 'part\tdk_q\ttype_abbrevs_q\tterm_abbrevs_q\n'
+  while read -r part lo hi; do
+    tag=$(printf '%03d' "$part")
+    stem="$output/parts/$tag/${base}_part_$part"
+    printf '%s\t%s\t%s\t%s\n' "$part" \
+      "$(digest "$stem.dk")" "$(digest "$stem"_type_abbrevs.dk)" "$(digest "$stem"_term_abbrevs.dk)"
+  done < "$output/parts.txt"
+} > "$output/dedukti-parts.tsv"
+require_q 3066a176ee5ef89db4c5fd283820ea0499f326c8713d61210a368c74d70bc299 "$output/dedukti-parts.tsv"
+cmp "$here/whole-hol-dedukti-parts.tsv" "$output/dedukti-parts.tsv"
+digest "$output/dedukti-parts.tsv"
+printf 'WHOLE_HOL_SOURCE parts=128 modules=384 raw_steps=8449914 used=7719765 names=2897\n'
+
+# The signature and type catalogue are derived from the checked source records.
+signature="$output/signature"
+mkdir "$signature" "$output/definition-build"
+ln -s "$HOLLIGHT_DIR/$base.sig" "$signature/$base.sig"
+(cd "$signature" && "$exporter" sig "$base.dk") > "$output/signature.log"
+cp "$HOL2DK_DIR/theory_hol.dk" "$signature/theory_hol.dk"
+require_q 3a3112cc3f3413e1638002bfcff5c2f88453d0d48171aaeb0ec16f355e615713 "$signature/theory_hol.dk"
+require_q f47b39d0b13c07e56e8944c7c2db9618d324fb14bb3a912ee1faa7c873e797ac "$signature/${base}_types.dk"
+require_q 3c5805ad83dfe9836faeb9585b30400e2185c015c008e7ba0dc6f187216e0776 "$signature/${base}_terms.dk"
+require_q 0f1d1e92a4ac26bf659a348e96cde6df839efde300ec58f1558d5225799ea543 "$signature/${base}_axioms.dk"
+"$HOL2DK_DIR/type-catalogue" "$HOLLIGHT_DIR/$base" --catalogue "$signature/catalogue.dk" > "$output/catalogue.log"
+require_q 446bf779db8cb2b432f375c7e8908d2f0bf099f362928343597d63a80904a6a3 "$signature/catalogue.dk"
+cd "$repo"
+export LEAN_PATH="$output/definition-build"
+for module in Layer Reader Lower LayerLower HolSourceSignature; do
+  lean +leanprover/lean4:v4.14.0 -M2048 -R semantics/Rsx/FromDedukti -o "$LEAN_PATH/$module.olean" \
+    "semantics/Rsx/FromDedukti/$module.lean"
+done
+lean +leanprover/lean4:v4.14.0 --run -- semantics/Rsx/FromDedukti/HolLight.lean --realize-definitions \
+  "$signature/definitions.dk" "$signature/${base}_terms.dk" "$signature/${base}_axioms.dk"
+require_q daabc3c66e2a2e3b89cbd69d9686ce902809513256e40330787427693db74ff8 "$signature/definitions.dk"
+printf 'WHOLE_HOL_SIGNATURE signatures=95 definitions=252 type_witnesses=19\n'

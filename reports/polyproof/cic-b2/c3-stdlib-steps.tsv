@@ -1,0 +1,12 @@
+step	class	root	linux_step	variants
+8	level_or_type_unsat	Coq.setoid_ring.Ring_polynom	step8	-
+9	level_or_type_unsat	Coq.micromega.EnvRing	step8	-
+10	level_or_type_unsat	Coq.setoid_ring.Ring_polynom	step10	-
+11	level_or_type_unsat	Coq.PArith.Pnat	step10	-
+12	constant.admitted_prefix	Coq.Reals.Abstract.ConstructiveReals	step12	-
+13	level_or_type_unsat	Coq.setoid_ring.ZArithRing	step13	input/step13/variants.tsv
+14	level_or_type_unsat	Coq.micromega.QMicromega	step14	input/step14/variants.tsv
+15	level_or_type_unsat	Coq.PArith.BinPos	step14	-
+16	level_or_type_unsat	Coq.setoid_ring.NArithRing	step14	-
+17	level_or_type_unsat	Coq.setoid_ring.ArithRing	step14	-
+18	level_or_type_unsat	Coq.setoid_ring.InitialRing	step14	input/step14/variants.tsv

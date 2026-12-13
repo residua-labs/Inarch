@@ -1,0 +1,10 @@
+field	value
+library_q	4bd2fb66bab533295b6896c87256cb166cb759abe82e627b4218e332013eb94c
+tool_q	f279bc86ee5ccb11ba76b5f53f2adfa718476007720005bdc40a444463aebedf
+job	graft-a2-class-witnesses-20261211-035355-92414
+result	933/933 lrat2dk records, 24/24 witnesses (18 definitions, six theorems)
+modules_q	88d66a8e0263948c92af8813b43e0db1edf4c70c5a61e900214fe47f7f851941
+records_q	a28a9235c3fa6b01a9b1d4f0b68446fafbba34c4cd741a0b79b4e17e7bc110e0
+theory_q	9179a4c9cf3f5f3132b19fcc2758f80463fbec44b9d5572874a6e7d2767a63e0
+controls	4/4 E0 and 4/4 E1
+premise	GlobalWf

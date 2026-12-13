@@ -1,0 +1,62 @@
+#!/bin/sh
+set -eu
+export LC_ALL=C
+
+if [ "$#" -ne 1 ]; then
+  printf 'usage: sh reproduce-coq-source.recipe NEW_OUTPUT_DIR\n' >&2
+  exit 2
+fi
+
+check_q() {
+  printf '%s  %s\n' "$1" "$2" | sha256sum --strict -c -
+}
+
+archive=input/step21/coqine-4883327df0d8bd43a3a5b2752f0752be3c650a00.tar.gz
+rules=reports/polyproof
+vo=$(realpath reports/dedukti-web/receipts/whole-coq/vo.sha256)
+mkdir "$1"
+out=$(realpath "$1")
+
+check_q 59be1f4acbbddfcf97d1c9e618c6c88743f296902797a970b67afb1e6c59b9a4 "$vo"
+(
+  cd "$(coqc -where)/theories"
+  sha256sum --strict -c --quiet "$vo"
+)
+COQ_EXPORT_BYTE_TIMEOUT=900 sh "$rules/coq-e2b-export.recipe" "$archive" "$out/base"
+cmp "$out/base/vo.sha256" "$vo"
+sh "$rules/coq-e2b3-universes-export.recipe" "$archive" "$out/universes" proofs/polyproof/CoqE2b3/Universes.v
+sh "$rules/coq-e2b3-universes-overlay.recipe" "$out/base" "$out/universes" "$out/overlay"
+(
+  cd "$out/overlay"
+  sha256sum --strict -c --quiet export.sha256
+)
+
+mkdir "$out/receipt"
+cut -f1-7 "$out/overlay/modules.tsv" > "$out/receipt/modules.tsv"
+check_q d70674846228aa572873ac1b0da3eb249c87c0f4b6d4456f83c69d582944148c "$out/receipt/modules.tsv"
+check_q f0f2ea863603c2f9d1968c6096f1a2ede51e99dde73398c99a32bfd882853cf7 "$out/overlay/dependencies.tsv"
+check_q dd720ebdcb90fdf26a128e09270502f42b52ae6b071fab8523d655b1c4316cd1 "$out/overlay/export/Coq.dk"
+cmp "$out/overlay/vo.sha256" "$vo"
+awk -F '\t' '$1 == "ocaml-dune" && $2 == "2.9.3-1" { ok=1 } END { if (!ok) exit 1 }' "$out/base/producer.tsv"
+awk -F '\t' '
+  NR > 1 {
+    rows++
+    if ($4 == "exported") exported++
+    else if ($4 == "coqine_refused") refused++
+    else if ($4 == "producer_limit") limits++
+    else unexpected++
+  }
+  END {
+    if (rows != 562 || exported != 545 || refused != 16 || limits != 1 || unexpected) exit 1
+    printf "field\tvalue\nmodules\t%d\nexported\t%d\ncoqine_refused\t%d\nproducer_limit\t%d\n", rows, exported, refused, limits
+  }
+' "$out/receipt/modules.tsv" > "$out/receipt/source.tsv"
+(
+  cd "$out/overlay"
+  sha256sum vo.sha256 dependencies.tsv export/Coq.dk
+) > "$out/receipt/source.sha256"
+(
+  cd "$out/receipt"
+  sha256sum modules.tsv >> source.sha256
+)
+printf 'COQ_SOURCE_REPLAY_OK\n'

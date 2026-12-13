@@ -1,0 +1,22 @@
+#!/bin/sh
+# provenance: ours (searched: DEDUKTI-WEB-0, LEVEL1-MATITA.md, level1-attach.recipe)
+set -eu
+export LC_ALL=C
+
+if [ "$#" -ne 4 ]; then
+  printf 'usage: sh matita-cic.recipe SOURCE_TAR DK LEVEL1 NEW_OUTPUT_DIR\n' >&2
+  exit 2
+fi
+recipe_dir=$(dirname "$(realpath "$0")")
+archive=$(realpath "$1")
+archive_q=$(sha256sum <"$archive" | awk '{print $1}')
+test "$archive_q" = ef41348ecd4f209ab1a292f1abd592c772042ea0486b67b48ff184c93267ee52
+mkdir "$4"
+out=$(realpath "$4")
+mkdir "$out/source"
+tar -xzf "$archive" --strip-components=1 -C "$out/source" \
+  matita_updated/cic.dk matita_updated/univs.dk \
+  matita_updated/matita_basics_bool.dk matita_updated/matita_basics_logic.dk \
+  matita_updated/matita_basics_relations.dk matita_updated/matita_arithmetics_nat.dk
+sh "$recipe_dir/level1-attach.recipe" matita-cic "$out/source" "$2" "$3" "$out/attachment"
+printf 'DEDUKTI_MATITA pin=48c97b8248bf58df85519cb29831b193a4831185 archive_q=%s modules=6 premise=GlobalWf\n' "$archive_q"

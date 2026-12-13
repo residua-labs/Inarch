@@ -1,0 +1,430 @@
+#!/bin/sh
+# provenance: COQ-RSX-0 E2b3 incremental class-cone runner over frozen admitted receipts
+set -eu
+export LC_ALL=C
+
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+q() {
+  digest=$(sha256sum < "$1") || return
+  printf '%s\n' "${digest%% *}"
+}
+file_q() { if test -f "$1"; then q "$1"; else printf '%s\n' -; fi; }
+module_stem() { printf '%s\n' "$1" | sed 's/[._]/__/g'; }
+
+case $# in
+  7|8|9) ;;
+  *) fail "usage: $0 EXPORT_DIR BUILD_DIR NATIVE_L4L PREV_RECEIPTS OUT_RECEIPTS JOBS CLASS_CSV [ROOT_MODULE] [VARIANTS]" ;;
+esac
+export_dir=$1 build=$2 l4l=$3 prev=$4 dest=$5 jobs=$6 class_csv=$7 root=${8-} variants=${9-}
+
+case $l4l in */*) ;; *) l4l=./$l4l ;; esac
+wall=${COQ_E2B_MODULE_WALL:-240}
+window=${COQ_E2B_WINDOW:-0}
+case $window in ''|*[!0-9]*) fail 'COQ_E2B_WINDOW must be seconds (0 for no window)' ;; esac
+parallel_peak=${COQ_E2B_PARALLEL_PEAK_BYTES:-0}
+case $parallel_peak in ''|*[!0-9]*) fail 'COQ_E2B_PARALLEL_PEAK_BYTES must be bytes' ;; esac
+window_end=$(($(date +%s) + window))
+if test -n "$root"; then export COQ_E2B_FOUNDATION_ONLY=1; fi
+test -z "$variants" || test -f "$variants" || fail "missing variants list: $variants"
+translate=$build/coq-stdlib
+con_leche=${COQ_E2B_CON_LECHE:-reports/rcic-diff/bin/con-leche}
+for tool in "$translate" "$con_leche" "$l4l"; do
+  test -x "$tool" || fail "missing executable: $tool"
+done
+test -f "$prev/class-table.tsv" || fail "missing $prev/class-table.tsv"
+test -f "$prev/admitted-targets.tsv" || fail "missing $prev/admitted-targets.tsv"
+
+timeout_bin=$(command -v timeout || command -v gtimeout) || fail 'GNU timeout required'
+system_time=$(IFS=:; for p in $(getconf PATH); do
+  if test -x "$p/time"; then printf '%s\n' "$p/time"; break; fi
+done)
+case $(uname -s) in
+  Darwin) time_flag=-l ;;
+  Linux) time_flag=-v ;;
+  *) fail 'resource accounting requires Darwin or GNU time' ;;
+esac
+
+export ELAN_TOOLCHAIN=leanprover/lean4:v4.36.0
+export LEAN_SYSROOT LEAN_PATH="$build:$dest"
+LEAN_SYSROOT=$(lean --print-prefix)
+
+meta=$dest/meta
+plans=$meta/prerequisites
+trows=$meta/target-rows
+mkdir -p "$meta"
+
+con_leche_q=$(q "$con_leche")
+l4l_q=$(q "$l4l")
+translator_q=$(q "$translate")
+lean_q=$(q "$LEAN_SYSROOT/bin/lean")
+checker_q=$(printf '%s\t%s\n' "$con_leche_q" "$l4l_q" | sha256sum | cut -d ' ' -f1)
+{
+  printf 'recipe_q\t%s\n' "$(q "$0")"
+  printf 'export_manifest_q\t%s\n' "$(q "$export_dir/export.sha256")"
+  printf 'modules_q\t%s\n' "$(q "$export_dir/modules.tsv")"
+  printf 'dependencies_q\t%s\n' "$(q "$export_dir/dependencies.tsv")"
+  printf 'previous_class_q\t%s\n' "$(q "$prev/class-table.tsv")"
+  printf 'previous_targets_q\t%s\n' "$(q "$prev/admitted-targets.tsv")"
+  printf 'translator_q\t%s\n' "$translator_q"
+  printf 'con_leche_q\t%s\nlean4lean_q\t%s\n' "$con_leche_q" "$l4l_q"
+  printf 'checker_q\t%s\n' "$checker_q"
+  printf 'lean_q\t%s\ntoolchain\t%s\n' "$lean_q" "$ELAN_TOOLCHAIN"
+  printf 'classes\t%s\nroot\t%s\nfoundation_only\t%s\n' "$class_csv" "${root:--}" "${COQ_E2B_FOUNDATION_ONLY:-0}"
+  test -z "$variants" || printf 'variants_q\t%s\n' "$(q "$variants")"
+} > "$meta/run-context.tsv.next"
+if test -f "$meta/run-context.tsv"; then
+  cmp -s "$meta/run-context.tsv.next" "$meta/run-context.tsv" || fail "receipt input identity changed"
+fi
+mv "$meta/run-context.tsv.next" "$meta/run-context.tsv"
+printf '%s\t%s\n' "$con_leche_q" "$l4l_q" > "$meta/checker-pair.tsv"
+rm -rf "$plans" "$trows"
+mkdir -p "$plans" "$trows" "$dest/CoqTable"
+for file in modules.tsv dependencies.tsv producer.tsv vo.sha256 export.sha256; do
+  cp "$export_dir/$file" "$meta/$file"
+done
+
+# Partition refused rows of the requested class(es) and their dependents per module.
+# When constant.admitted_prefix is targeted, also touch the prefix target's home module
+# so included inductive aliases omitted by CoqInE are emitted into its snapshot.
+awk -F '\t' -v csv="$class_csv" -v root="$root" -v dir="$trows" -v variants="$variants" '
+  BEGIN {
+    n = split(csv, arr, ",")
+    for (i = 1; i <= n; i++) wanted[arr[i]] = 1
+    if (variants != "") {
+      while ((getline vline < variants) > 0) {
+        if (vline == "") continue
+        if (split(vline, vc, "\t") == 3) {
+          vname[vc[1]] = vc[2] SUBSEP vc[3]
+          vorder[++vcount] = vc[1]
+        }
+      }
+      close(variants)
+    }
+  }
+  FILENAME == ARGV[1] {
+    if (FNR == 1) next
+    m = $2
+    h = m; gsub(/[._]/, "__", h); gsub(/__/, ".", h)
+    homes[h] = m
+    if (m == root && $4 == "exported") {
+      stem = m; gsub(/[._]/, "__", stem)
+      path = dir "/" stem ".txt"
+      print 0 >> path
+      close(path)
+      touched[m] = 1
+    }
+    next
+  }
+  FNR == 1 { next }
+  $10 == "class" && (root == "" || $13 == root) && (($11 in wanted) || ($17 in wanted)) {
+    stem = $2
+    gsub(/[._]/, "__", stem)
+    path = dir "/" stem ".txt"
+    print $4 >> path
+    close(path)
+    touched[$2] = 1
+    rows++
+    if ($11 == "constant.admitted_prefix" && $16 != "-") {
+      base = $16
+      while (sub(/\.[^.]+$/, "", base)) {
+        if (base in homes) {
+          pm = homes[base]
+          pstem = pm; gsub(/[._]/, "__", pstem)
+          ppath = dir "/" pstem ".txt"
+          printf "0\n" >> ppath
+          close(ppath)
+          touched[pm] = 1
+          break
+        }
+      }
+    }
+    next
+  }
+  FILENAME == ARGV[3] {
+    if (FNR == 1) next
+    if (($3 in vname) && vname[$3] == $4 SUBSEP $6) vhome[$3] = $1
+    next
+  }
+  END {
+    for (i = 1; i <= vcount; i++) {
+      nm = vorder[i]
+      if (!(nm in vhome)) {
+        printf "variant has no frozen admitted row: %s\n", nm > "/dev/stderr"
+        err = 1
+        continue
+      }
+      stem = vhome[nm]; gsub(/[._]/, "__", stem)
+      path = dir "/" stem ".txt"
+      print 0 >> path
+      close(path)
+      touched[vhome[nm]] = 1
+    }
+    for (m in touched) mods++
+    printf "TARGET_CONE\tclasses=%s\troot=%s\tmodules=%d\trows=%d\n", csv, root, mods+0, rows+0 > "/dev/stderr"
+    if (err) exit 1
+  }
+' "$meta/modules.tsv" "$prev/class-table.tsv" "$prev/admitted-targets.tsv"
+
+# Hardlink untouched module receipts and compute waves over touched modules.
+tab=$(printf '\t')
+awk -F '\t' -v plans="$plans" -v trows="$trows" '
+  FILENAME == ARGV[1] {
+    if (FNR == 1) next
+    n++
+    module[n] = $2
+    order[$2] = n
+    record[n] = $0
+    stem = $2; gsub(/[._]/, "__", stem)
+    stems[n] = stem
+    rowfile = trows "/" stem ".txt"
+    if ((getline probe < rowfile) > 0) {
+      active[n] = 1
+      close(rowfile)
+    }
+    next
+  }
+  FNR == 1 { next }
+  { edge[order[$1], order[$2]] = 1 }
+  END {
+    for (i = 1; i <= n; i++) {
+      path = plans "/" stems[i] ".tsv"
+      printf "%s", "" > path
+      w = 1
+      for (j = 1; j < i; j++) if ((i, j) in edge) {
+        printf "%s\t%s\n", module[j], stems[j] >> path
+        if (active[j] && w <= wave[j]) w = wave[j] + 1
+      }
+      close(path)
+      if (active[i]) {
+        wave[i] = w
+        printf "%d\t%s\n", w, record[i]
+      } else {
+        printf "0\t%s\n", record[i]
+      }
+    }
+  }
+' "$meta/modules.tsv" "$meta/dependencies.tsv" > "$meta/plan.unsorted.tsv"
+
+sort -t "$tab" -k1,1n -k2,2n "$meta/plan.unsorted.tsv" > "$meta/plan.tsv"
+rm -f "$meta/plan.unsorted.tsv"
+if [ "$parallel_peak" -gt 0 ]; then
+  # Reserve the full cell for modules whose previous measured peak is too
+  # high for concurrent workers. A new module has no prior measurement.
+  awk -F '\t' -v cap="$parallel_peak" 'NR>1 && ($23>cap || $25>cap || $27>cap) {print $1}' \
+    "$prev/module-table.tsv" > "$meta/run-alone.txt"
+fi
+
+# Link untouched modules directly from PREV_RECEIPTS in one ln call per module.
+while IFS="$tab" read -r wave order module vo_q pstatus prc dk dk_q log log_q detail; do
+  [ "$wave" = "0" ] || continue
+  stem=$(module_stem "$module")
+  if ! test -f "$dest/$stem/check.tsv"; then
+    mkdir -p "$dest/$stem"
+    ln -f "$prev/$stem"/* "$dest/$stem/" 2>/dev/null || true
+    if test -f "$prev/CoqTable/$stem.olean"; then
+      ln -f "$prev/CoqTable/$stem.olean" "$dest/CoqTable/$stem.olean"
+    fi
+  fi
+done < "$meta/plan.tsv"
+
+header='order module status class source_bytes dk_q translation_rc con_leche_rc lean4lean_rc candidates blocked_dependency source_rows translation_seconds translation_peak_bytes con_leche_seconds con_leche_peak_bytes lean4lean_seconds lean4lean_peak_bytes translation_q candidates_q snapshot_q premises_q translate_log_q translate_time_q con_leche_log_q con_leche_time_q lean4lean_log_q lean4lean_time_q producer_rc producer_log_q detail inventory_rc inventory_seconds inventory_peak_bytes inventory_q inventory_log_q inventory_time_q missing_dependencies_q prefix_q'
+write_tsv() (
+  sep=''
+  for field; do printf '%s%s' "$sep" "$field"; sep=$tab; done
+  printf '\n'
+)
+header=$(write_tsv $header)
+
+metrics() {
+  if ! test -f "$1"; then write_tsv - -; return; fi
+  awk -v mode="$time_flag" '
+    function seconds(s, part,i,sum,count) {
+      count=split(s,part,":"); sum=0
+      for (i=1;i<=count;i++) sum=60*sum+part[i]
+      return sum
+    }
+    mode=="-l" && $2=="real" {wall=$1}
+    mode=="-l" && / maximum resident set size$/ {peak=$1}
+    mode=="-v" && /Elapsed \(wall clock\) time / {wall=seconds($NF)}
+    mode=="-v" && /Maximum resident set size \(kbytes\):/ {peak=sprintf("%.0f", 1024*$NF)}
+    END {
+      if (wall=="") wall="-"
+      if (peak=="") peak="-"
+      printf "%s\t%s\n", wall, peak
+    }
+  ' "$1"
+}
+
+run_phase() {
+  phase=$1
+  shift
+  now=$(date +%s)
+  remaining=$((deadline - now))
+  phase_rc=- phase_limit=0
+  if [ "$remaining" -le 0 ]; then
+    phase_rc=124 phase_limit=1
+    printf '%s\n' 'module deadline expired before starting phase' > "$dir/$phase.log"
+    return
+  fi
+  phase_rc=0
+  nice -n 15 "$system_time" "$time_flag" "$timeout_bin" -k 5 "$remaining" \
+    sh -c 'log=$1; shift; exec "$@" > "$log" 2>&1' coq-e2b3 "$dir/$phase.log" "$@" \
+    </dev/null 2> "$dir/$phase.time" || phase_rc=$?
+  case $phase_rc in 124|137) phase_limit=1 ;; esac
+}
+
+run_active_module() (
+  order=$1 module=$2 producer_status=$3 producer_rc=$4 dk=$5 dk_q=$6 log=$7 producer_log_q=$8 detail=$9
+  stem=$(module_stem "$module")
+  dir=$dest/$stem
+  prev_dir=$prev/$stem
+  snapshot=$dest/CoqTable/$stem.olean
+  if test -f "$dir/check.tsv"; then
+    printf 'resume\t%s\n' "$module"
+    exit 0
+  fi
+  mkdir -p "$dir"
+  source=$export_dir/$dk
+  [ "$(q "$source")" = "$dk_q" ] || fail "Dedukti input changed: $module"
+  source_bytes=$(wc -c < "$source" | tr -d '[:space:]')
+  prev_dk_q=$(awk -F '\t' 'NR==2 {print $6}' "$prev_dir/check.tsv")
+  prev_candidates=0
+  if test "$prev_dk_q" != "-"; then
+    prev_candidates=$(awk -F '\t' 'NR>1 && $6=="candidate" {c++} END {print c+0}' "$prev_dir/translation.tsv")
+  fi
+
+  : > "$dir/dependencies.tsv"
+  awk -F '\t' -v dest="$dest" -v present="$dir/dependencies.tsv" '
+    BEGIN {print "module\tstatus"}
+    {
+      path=dest "/" $2 "/check.tsv"
+      if ((getline line < path)!=1 || (getline line < path)!=1) exit 1
+      close(path)
+      if (split(line, receipt, FS)<21 || receipt[2]!=$1) exit 1
+      if (receipt[21]=="-") print $1 FS receipt[3]
+      else print $2 >> present
+    }
+  ' "$plans/$stem.tsv" > "$dir/missing-dependencies.tsv" || fail "invalid dependency receipt for $module"
+  blocked=$(awk -F '\t' 'NR==2 {print $1; found=1; exit} END {if (!found) print "-"}' "$dir/missing-dependencies.tsv")
+
+  now=$(date +%s)
+  deadline=$((now + wall))
+  window_limited=0
+  if [ "$window" -gt 0 ] && [ "$window_end" -lt "$deadline" ]; then
+    deadline=$window_end
+    window_limited=1
+  fi
+  require_phase() {
+    if test "$window_limited:$phase_limit" = 1:1; then exit 75; fi
+    [ "$phase_rc:$phase_limit" = "0:0" ] || fail "$1 failed ($phase_rc) on $module: $(cat "$dir/$1.log")"
+  }
+  con_leche_rc=- lean4lean_rc=-
+  if test "$prev_dk_q" = "$dk_q"; then
+    ln -f "$prev_dir/inventory.tsv" "$dir/inventory.tsv"
+    [ ! -f "$prev_dir/inventory.log" ] || ln -f "$prev_dir/inventory.log" "$dir/inventory.log"
+    [ ! -f "$prev_dir/inventory.time" ] || ln -f "$prev_dir/inventory.time" "$dir/inventory.time"
+  else
+    run_phase inventory "$translate" --inventory "$source"
+    require_phase inventory
+    mv "$dir/inventory.log" "$dir/inventory.tsv"
+    : > "$dir/inventory.log"
+  fi
+  source_rows=$(awk 'END {print NR-1}' "$dir/inventory.tsv")
+  if test "$prev_dk_q" = "-"; then
+    run_phase translate "$translate" "$dest" "$source" "$dir/dependencies.tsv"
+  elif test -n "$variants"; then
+    run_phase translate "$translate" --incremental "$prev" "$dest" "$source" "$dir/dependencies.tsv" "$trows/$stem.txt" "$variants"
+  else
+    run_phase translate "$translate" --incremental "$prev" "$dest" "$source" "$dir/dependencies.tsv" "$trows/$stem.txt"
+  fi
+  translation_rc=$phase_rc
+  require_phase translate
+  test -s "$snapshot" || fail "missing translator snapshot: $module"
+  (cd "$dir" && sha256sum matchers.tsv bodies.tsv transparent.dk \
+    head-unfolded.tsv level-specialized.tsv axioms.tsv targets.tsv) > "$dir/prefix.sha256"
+
+  candidates=$(awk -F '\t' 'NR>1 && $6=="candidate" {c++} END {print c+0}' "$dir/translation.tsv")
+  [ "$candidates" -ge "$prev_candidates" ] || fail "candidate count decreased in $module ($candidates < $prev_candidates)"
+  delta_candidates=$((candidates - prev_candidates))
+
+  if [ "$candidates" -eq 0 ]; then
+    status=no_candidates class=no_candidates
+  elif [ "$delta_candidates" -eq 0 ] && test -f "$prev_dir/candidates.ndjson" && cmp -s "$prev_dir/candidates.ndjson" "$dir/candidates.ndjson"; then
+    # Zero new candidates or helper aliases in this module; retain prior dual-checker logs.
+    status=dual_checked class=-
+    con_leche_rc=0 lean4lean_rc=0
+    [ -f "$prev_dir/con-leche.log" ] && ln -f "$prev_dir/con-leche.log" "$dir/con-leche.log"
+    [ -f "$prev_dir/con-leche.time" ] && ln -f "$prev_dir/con-leche.time" "$dir/con-leche.time"
+    [ -f "$prev_dir/lean4lean.log" ] && ln -f "$prev_dir/lean4lean.log" "$dir/lean4lean.log"
+    [ -f "$prev_dir/lean4lean.time" ] && ln -f "$prev_dir/lean4lean.time" "$dir/lean4lean.time"
+    [ -f "$prev_dir/candidates.ndjson" ] && ln -f "$prev_dir/candidates.ndjson" "$dir/candidates.ndjson"
+  else
+    run_phase con-leche "$con_leche" --verified --jobs=1 "$dir/candidates.ndjson"
+    con_leche_rc=$phase_rc
+    require_phase con-leche
+    run_phase lean4lean "$l4l" lean4lean "$dir/candidates.ndjson"
+    lean4lean_rc=$phase_rc
+    require_phase lean4lean
+    status=dual_checked class=-
+  fi
+
+  translation_metrics=$(metrics "$dir/translate.time")
+  con_metrics=$(metrics "$dir/con-leche.time")
+  l4l_metrics=$(metrics "$dir/lean4lean.time")
+  inventory_metrics=$(metrics "$dir/inventory.time")
+  {
+    printf '%s\n' "$header"
+    write_tsv "$order" "$module" "$status" "$class" "$source_bytes" "$dk_q" \
+      "$translation_rc" "$con_leche_rc" "$lean4lean_rc" "$candidates" "$blocked" "$source_rows" \
+      "${translation_metrics%%"$tab"*}" "${translation_metrics#*"$tab"}" \
+      "${con_metrics%%"$tab"*}" "${con_metrics#*"$tab"}" "${l4l_metrics%%"$tab"*}" "${l4l_metrics#*"$tab"}" \
+      "$(file_q "$dir/translation.tsv")" "$(file_q "$dir/candidates.ndjson")" "$(file_q "$snapshot")" \
+      "$(file_q "$dir/dependencies.tsv")" "$(file_q "$dir/translate.log")" "$(file_q "$dir/translate.time")" \
+      "$(file_q "$dir/con-leche.log")" "$(file_q "$dir/con-leche.time")" \
+      "$(file_q "$dir/lean4lean.log")" "$(file_q "$dir/lean4lean.time")" "$producer_rc" "$producer_log_q" "$detail" \
+      "0" "${inventory_metrics%%"$tab"*}" "${inventory_metrics#*"$tab"}" \
+      "$(file_q "$dir/inventory.tsv")" "$(file_q "$dir/inventory.log")" "$(file_q "$dir/inventory.time")" \
+      "$(file_q "$dir/missing-dependencies.tsv")" "$(file_q "$dir/prefix.sha256")"
+  } > "$dir/check.tsv.next"
+  mv "$dir/check.tsv.next" "$dir/check.tsv"
+  printf '%s\t%s\t+%d (%d/%s)\n' "$order" "$module" "$delta_candidates" "$candidates" "$source_rows"
+)
+
+pids='' active=0 current_wave=0 paused=0 isolated=0
+wait_batch() {
+  failed=0
+  for pid in $pids; do
+    worker_rc=0
+    wait "$pid" || worker_rc=$?
+    case $worker_rc in 0) ;; 75) paused=1 ;; *) failed=1 ;; esac
+  done
+  [ "$failed" = 0 ] || fail 'active module worker failed; completed receipts retained'
+  pids='' active=0
+}
+while IFS="$tab" read -r wave order module vo_q status rc dk dk_q log log_q detail; do
+  [ "$wave" != "0" ] || continue
+  stem=$(module_stem "$module")
+  test ! -f "$dest/$stem/check.tsv" || continue
+  run_alone=0
+  if [ "$parallel_peak" -gt 0 ] && grep -Fxq "$order" "$meta/run-alone.txt"; then run_alone=1; fi
+  if [ "$wave" != "$current_wave" ] || [ "$active" -ge "$jobs" ] ||
+      [ "$isolated" = 1 ] || [ "$run_alone" = 1 ]; then
+    wait_batch
+  fi
+  if [ "$paused" != 0 ] || { [ "$window" -gt 0 ] && [ "$(date +%s)" -ge "$((window_end - 15))" ]; }; then
+    paused=1
+    break
+  fi
+  current_wave=$wave
+  isolated=$run_alone
+  run_active_module "$order" "$module" "$status" "$rc" "$dk" "$dk_q" "$log" "$log_q" "$detail" &
+  pids="$pids $!"
+  active=$((active + 1))
+done < "$meta/plan.tsv"
+wait_batch
+if [ "$paused" != 0 ]; then
+  printf 'PAUSED\t%s\n' "$dest"
+  exit 75
+fi
+
+sh reports/polyproof/COQ-E2b3-join.recipe "$export_dir" "$dest" "$prev/admitted-targets.tsv"

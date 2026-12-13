@@ -1,0 +1,644 @@
+#!/bin/sh
+# provenance: COQ-RSX-0 C3 replay entry for Matita, the Coq stdlib chain, and MathComp
+set -eu
+export LC_ALL=C
+root=$PWD
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum < "$1" | awk '{print $1}'; else shasum -a 256 < "$1" | awk '{print $1}'; fi; }
+needq() { test -f "$1" || fail "missing input $1"; actual=$(sha "$1"); test "$actual" = "$2" || fail "digest mismatch $1 expected=$2 actual=$actual"; }
+
+materialize_c3_inputs() {
+  for mci_path in     input/step8/checker-src.tar.zst     input/step8/checker-src-l4lfuel.tar.zst     input/step8/con-leche-src.tar.zst     input/step21/coqine-4883327df0d8bd43a3a5b2752f0752be3c650a00.tar.gz     input/step21/mathcomp-projexpr-candidates.tar.zst     input/step21/mathcomp-records-chroot6.tar.zst     input/step21/matita-l4l-timeout-candidates.tar.zst     input/step21/matita_updated.tar.gz     reports/polyproof/coq-d2-dual-admitted-inventory.tsv.gz
+  do
+    test -f "$mci_path" || sh reports/polyproof/coq-input-store.recipe file "$mci_path" "$mci_path"
+  done
+}
+
+pins() {
+  materialize_c3_inputs
+  needq input/step8/checker-src.tar.zst c299b3680dc2dee1e618537ad7a990b18d8e90460caa67295f7e7ebad441d337
+  needq input/step8/checker-src-l4lfuel.tar.zst a5b9402122d62fd553fb917779af5388eefbdeb14dc07f2fe0e3701954631466
+  needq input/step8/con-leche-src.tar.zst fcea7f4d86b6fe912210125839fefbf361dcad4ce6b07fd07b574243b1ec70fe
+  needq input/step21/mathcomp-projexpr-candidates.tar.zst 66b3929e543db3d17df238ca92cbe0153d94bd65d0e4411d29600cdb08032e8e
+  needq input/step21/matita-l4l-timeout-candidates.tar.zst cba5718ff9e24b43afbe1c4de2f88ccf2d65d908314bf402d7211e777bf88c4f
+  needq input/step21/matita_updated.tar.gz ef41348ecd4f209ab1a292f1abd592c772042ea0486b67b48ff184c93267ee52
+  needq reports/polyproof/cic-b2/matita-manifest.tsv cbbd4acc58ae0f5e26f323eec485c5d1534ac3fb931796e49789b2bab368144a
+  needq reports/polyproof/cic-b2/matita-deps.tsv 8440bcd7ff46250b72709bb75bfdf81fb0b9ff50d41b3a7bbc8985ad5846e041
+  needq input/step21/coqine-4883327df0d8bd43a3a5b2752f0752be3c650a00.tar.gz e804ea12f2b52eec42e689723e29186c01e584a706d46fe877f91c1633a67bc4
+  needq input/step21/coqine-4883327df0d8-sealing-cast.patch 2ad78aa6ebceab96968c7643b2d41aab1de62193b09dc0db4ccb40fbb04fc397
+  needq input/step21/mathcomp-records-chroot6.tar.zst 186356686ce48885774636267bd83a393376efdcd08c44ff464e7904c341d1f4
+  needq reports/polyproof/coq-d2-dual-admitted-inventory.tsv.gz 58bff805764de9c55eeecdb92629179b9a987a06995bb83200b67d0a0a66c6f7
+  needq reports/polyproof/cic-b2/c3-stdlib-seed-boundary.tsv 630693d5e89dc290500571c84d40d91edf3f8875eea709f986da6c18dde175ff
+  needq reports/polyproof/cic-b2/c3-stdlib-input-read-set.tsv b25982291d8975d0ff15d4425869527fe7cc49905205de65a8e1eb1e623baade
+  printf 'C3_PINS_OK\n'
+}
+
+stdlib_table_checks() {
+  needq reports/polyproof/cic-b2/c3-stdlib-overlays.tsv 6c0f9ae797580378067a7f36e13d2b759d54b862a72570ea9c9129f74e0d5fe1
+  needq reports/polyproof/cic-b2/c3-stdlib-steps.tsv 8b8a44058b6ff0b0b83044379e4dbbb5e3d514530803a7bd84f49626b94cd19d
+  needq reports/polyproof/cic-b2/c3-stdlib-step-validation.tsv c732717318c27ed8b3717734fdef133c53cff4b0360f608fa39fdb29de4bed8c
+  test "$(wc -l < reports/polyproof/cic-b2/c3-stdlib-overlays.tsv | tr -d ' ')" = 28 || fail 'stdlib overlay table row count changed'
+  test "$(wc -l < reports/polyproof/cic-b2/c3-stdlib-steps.tsv | tr -d ' ')" = 12 || fail 'stdlib step table row count changed'
+  test "$(wc -l < reports/polyproof/cic-b2/c3-stdlib-step-validation.tsv | tr -d ' ')" = 12 || fail 'stdlib validation table row count changed'
+}
+
+stdlib_pins() {
+  stdlib_table_checks
+  needq reports/polyproof/cic-b2/c3-stdlib-seed-boundary.tsv 630693d5e89dc290500571c84d40d91edf3f8875eea709f986da6c18dde175ff
+  needq reports/polyproof/cic-b2/c3-stdlib-input-read-set.tsv b25982291d8975d0ff15d4425869527fe7cc49905205de65a8e1eb1e623baade
+}
+
+materialize_input_file() {
+  mi_path=$1 mi_destroot=$2
+  if test -f "$mi_path"; then
+    printf '%s\n' "$mi_path"
+    return 0
+  fi
+  mi_dest=$mi_destroot/$mi_path
+  mkdir -p "$(dirname "$mi_dest")"
+  if test ! -f "$mi_dest"; then
+    sh reports/polyproof/coq-input-store.recipe file "$mi_path" "$mi_dest"
+  fi
+  printf '%s\n' "$mi_dest"
+}
+
+materialize_seed() {
+  ms_out=$1
+  mkdir -p "$ms_out/input"
+  ms_dest=$ms_out/input/step8-seed.tar.zst
+  if test ! -f "$ms_dest"; then
+    sh reports/polyproof/coq-input-store.recipe seed step8 "$ms_dest"
+  fi
+  printf '%s\n' "$ms_dest"
+}
+
+stdlib_extract_seed() {
+  xs_out=$1 xs_dest=$2
+  test ! -e "$xs_dest" || fail "seed output already exists: $xs_dest"
+  xs_stage=$xs_dest.tmp.$$
+  mkdir -p "$xs_stage"
+  xs_seed=$(materialize_seed "$xs_out")
+  xs_expected=$(awk -F '\t' '$1=="input/step8/seed/seed.tar.zst" {print $2; exit}' reports/polyproof/cic-b2/c3-stdlib-overlays.tsv)
+  xs_actual=$(sha "$xs_seed")
+  test "$xs_actual" = "$xs_expected" || fail "seed digest mismatch expected=$xs_expected actual=$xs_actual"
+  zstd -dc -- "$xs_seed" | tar -xf - -C "$xs_stage"
+  test -d "$xs_stage/export" || fail 'seed archive has no export directory'
+  test -d "$xs_stage/prev" || fail 'seed archive has no prev directory'
+  mv "$xs_stage" "$xs_dest"
+}
+
+stdlib_assemble() {
+  sa_out=$1 sa_count_in=${2:-all}
+  stdlib_table_checks
+  case $sa_count_in in
+    all) sa_count=26 ;;
+    ''|*[!0-9]*) fail 'stdlib-assemble count must be all or an integer' ;;
+    *) sa_count=$sa_count_in ;;
+  esac
+  test "$sa_count" -ge 0 -a "$sa_count" -le 26 || fail 'stdlib-assemble count outside 0..26'
+  test ! -e "$sa_out/base" || fail "assemble output already exists: $sa_out/base"
+  sa_stage=$sa_out/.assemble.$$
+  mkdir -p "$sa_stage"
+  stdlib_extract_seed "$sa_out" "$sa_stage/seed"
+  mv "$sa_stage/seed/export" "$sa_stage/export"
+  mv "$sa_stage/seed/prev" "$sa_stage/prev"
+  # Keep remaining seed-root metadata under seed/; export/ and prev/ are moved to the assembly root.
+  {
+    printf 'seed_q\t%s\n' "$(sha "$sa_out/input/step8-seed.tar.zst")"
+    printf 'overlays\t%s\n' "$sa_count"
+  } > "$sa_stage/assembly.tsv"
+  awk -F '\t' 'NR>2 {print NR-2 "\t" $1 "\t" $2}' reports/polyproof/cic-b2/c3-stdlib-overlays.tsv > "$sa_out/.overlays.$$"
+  while IFS=$(printf '\t') read -r sa_index sa_path sa_expected; do
+    test "$sa_index" -le "$sa_count" || break
+    sa_file=$(materialize_input_file "$sa_path" "$sa_out/input")
+    sa_actual=$(sha "$sa_file")
+    test "$sa_actual" = "$sa_expected" || fail "overlay digest mismatch $sa_path expected=$sa_expected actual=$sa_actual"
+    zstd -dc -- "$sa_file" | tar -xf - -C "$sa_stage/prev"
+    printf 'overlay\t%s\t%s\t%s\n' "$sa_index" "$sa_path" "$sa_actual" >> "$sa_stage/assembly.tsv"
+  done < "$sa_out/.overlays.$$"
+  rm -f "$sa_out/.overlays.$$"
+  mv "$sa_stage" "$sa_out/base"
+  printf 'STDLIB_ASSEMBLED out=%s overlays=%s\n' "$sa_out/base" "$sa_count"
+}
+
+stdlib_project_file() {
+  sp_src=$1 sp_dest=$2
+  awk -F '\t' '
+    BEGIN { OFS = "\t" }
+    NR == 1 {
+      for (i = 1; i <= NF; i++) {
+        drop = ($i == "us_lower" || $i == "translation_seconds" || $i == "translation_peak_bytes" || \
+          $i == "con_leche_seconds" || $i == "con_leche_peak_bytes" || \
+          $i == "lean4lean_seconds" || $i == "lean4lean_peak_bytes" || \
+          $i == "inventory_seconds" || $i == "inventory_peak_bytes" || \
+          $i == "translation_q" || $i == "translate_log_q" || $i == "translate_time_q" || \
+          $i == "con_leche_log_q" || $i == "con_leche_time_q" || \
+          $i == "lean4lean_log_q" || $i == "lean4lean_time_q" || \
+          $i == "inventory_log_q" || $i == "inventory_time_q")
+        keep[i] = !drop
+      }
+    }
+    {
+      first = 1
+      for (i = 1; i <= NF; i++) if (keep[i]) {
+        if (!first) printf "%s", OFS
+        printf "%s", $i
+        first = 0
+      }
+      printf "\n"
+    }
+  ' "$sp_src" > "$sp_dest"
+}
+
+stdlib_project_translation_file() {
+  pt_src=$1 pt_dest=$2
+  awk -F '\t' '
+    BEGIN { OFS = "\t" }
+    NR == 1 {
+      for (i = 1; i <= NF; i++) if ($i == "us_lower") lower = i
+      if (!lower) exit 1
+    }
+    {
+      for (i = 1; i <= NF; i++) {
+        if (i > 1) printf "%s", OFS
+        printf "%s", (i == lower && NR > 1 ? "<us_lower_projected>" : $i)
+      }
+      printf "\n"
+    }
+    END { if (!lower) exit 1 }
+  ' "$pt_src" > "$pt_dest"
+}
+
+stdlib_translation_digests() {
+  td_state=$1 td_out=$2
+  : > "$td_out"
+  find "$td_state" -mindepth 1 -maxdepth 1 -type d -name 'Coq__*' -print | LC_ALL=C sort |
+  while IFS= read -r td_dir; do
+    td_translation=$td_dir/translation.tsv
+    test -f "$td_translation" || continue
+    td_tmp=$td_out.tmp.$$
+    stdlib_project_translation_file "$td_translation" "$td_tmp"
+    printf '%s\t%s\n' "${td_dir##*/}" "$(sha "$td_tmp")" >> "$td_out"
+    rm -f "$td_tmp"
+  done
+}
+
+stdlib_validate_step() {
+  sv_out=$1 sv_step=$2 sv_pre=$3 sv_end=$4
+  sv_expected_pre=$(awk -F '\t' -v step="$sv_step" 'NR>1 && $1==step {print $2; exit}' reports/polyproof/cic-b2/c3-stdlib-step-validation.tsv)
+  sv_expected_end=$(awk -F '\t' -v step="$sv_step" 'NR>1 && $1==step {print $3; exit}' reports/polyproof/cic-b2/c3-stdlib-step-validation.tsv)
+  test -n "$sv_expected_pre" || fail "missing pinned validation row for step $sv_step"
+  test "$sv_expected_pre:$sv_expected_end" = "$sv_pre:$sv_end" || fail "validation boundary mismatch step=$sv_step expected=$sv_expected_pre:$sv_expected_end actual=$sv_pre:$sv_end"
+  stdlib_assemble "$sv_out/pre" "$sv_pre"
+  stdlib_assemble "$sv_out/reference" "$sv_end"
+  stdlib_chain "$sv_out/fresh" "$sv_step" "$sv_step" "$sv_out/pre/base/prev"
+  stdlib_compare "$sv_out/fresh/state/step$sv_step" "$sv_out/reference/base/prev" "$sv_out/receipt"
+}
+
+stdlib_validate_all() {
+  va_out=$1 va_start=${2:-8} va_end=${3:-18}
+  case $va_start$va_end in *[!0-9]*) fail 'stdlib-validate-all start/end must be integers' ;; esac
+  test "$va_start" -ge 8 -a "$va_end" -le 18 -a "$va_start" -le "$va_end" || fail 'stdlib-validate-all range outside 8..18'
+  mkdir -p "$va_out"
+  awk -F '\t' -v start="$va_start" -v end="$va_end" 'NR>1 && $1>=start && $1<=end {print $1 "\t" $2 "\t" $3}' reports/polyproof/cic-b2/c3-stdlib-step-validation.tsv |
+  while IFS=$(printf '\t') read -r va_step va_pre va_endcount; do
+    va_step_out=$va_out/step$va_step
+    if test -f "$va_step_out/receipt/stdlib-compare.tsv"; then
+      printf 'step%s\treused\t%s\n' "$va_step" "$va_step_out/receipt/stdlib-compare.tsv"
+      continue
+    fi
+    stdlib_validate_step "$va_step_out" "$va_step" "$va_pre" "$va_endcount"
+    printf 'step%s\texecuted\t%s\n' "$va_step" "$va_step_out/receipt/stdlib-compare.tsv"
+  done
+  printf 'STDLIB_VALIDATE_ALL_OK out=%s\n' "$va_out"
+}
+
+stdlib_compare() {
+  sc_fresh=$1 sc_reference=$2 sc_receipt=$3
+  mkdir -p "$sc_receipt"
+  for sc_file in admitted-targets.tsv classes.tsv summary.tsv; do
+    cmp -s "$sc_fresh/$sc_file" "$sc_reference/$sc_file" || fail "stdlib exact comparison failed: $sc_file"
+    cp "$sc_fresh/$sc_file" "$sc_receipt/$sc_file"
+  done
+  for sc_file in class-table.tsv module-table.tsv; do
+    stdlib_project_file "$sc_fresh/$sc_file" "$sc_receipt/fresh-$sc_file"
+    stdlib_project_file "$sc_reference/$sc_file" "$sc_receipt/reference-$sc_file"
+    cmp -s "$sc_receipt/fresh-$sc_file" "$sc_receipt/reference-$sc_file" || fail "stdlib projected comparison failed: $sc_file"
+  done
+  stdlib_translation_digests "$sc_fresh" "$sc_receipt/fresh-translation-digests.tsv"
+  stdlib_translation_digests "$sc_reference" "$sc_receipt/reference-translation-digests.tsv"
+  cmp -s "$sc_receipt/fresh-translation-digests.tsv" "$sc_receipt/reference-translation-digests.tsv" || fail 'stdlib per-module projected translation digest comparison failed'
+  {
+    printf 'artifact\tsha256\n'
+    printf 'admitted-targets.tsv\t%s\n' "$(sha "$sc_receipt/admitted-targets.tsv")"
+    printf 'classes.tsv\t%s\n' "$(sha "$sc_receipt/classes.tsv")"
+    printf 'summary.tsv\t%s\n' "$(sha "$sc_receipt/summary.tsv")"
+    printf 'class-table.projected.tsv\t%s\n' "$(sha "$sc_receipt/fresh-class-table.tsv")"
+    printf 'module-table.projected.tsv\t%s\n' "$(sha "$sc_receipt/fresh-module-table.tsv")"
+    printf 'translation-digests.projected.tsv\t%s\n' "$(sha "$sc_receipt/fresh-translation-digests.tsv")"
+  } > "$sc_receipt/stdlib-compare.tsv"
+  printf 'STDLIB_COMPARE_OK receipt=%s sha256=%s\n' "$sc_receipt/stdlib-compare.tsv" "$(sha "$sc_receipt/stdlib-compare.tsv")"
+}
+
+stdlib_chain() {
+  sc_out=$1 sc_start=${2:-8} sc_end=${3:-18} sc_initial=${4-}
+  stdlib_table_checks
+  case $sc_start$sc_end in *[!0-9]*) fail 'stdlib-chain start/end must be integers' ;; esac
+  test "$sc_start" -ge 8 -a "$sc_end" -le 18 -a "$sc_start" -le "$sc_end" || fail 'stdlib-chain range outside 8..18'
+  mkdir -p "$sc_out/tools" "$sc_out/state" "$sc_out/input"
+  test -d "$sc_out/seed-base" || stdlib_extract_seed "$sc_out" "$sc_out/seed-base"
+  sc_prev=$sc_out/seed-base/prev
+  test -n "$sc_initial" && sc_prev=$sc_initial
+  test -f "$sc_prev/class-table.tsv" || fail "missing initial class table: $sc_prev"
+  test -f "$sc_prev/admitted-targets.tsv" || fail "missing initial admitted targets: $sc_prev"
+  sc_export=${COQ_C3_EXPORT_DIR:-$sc_out/seed-base/export}
+  test -f "$sc_export/modules.tsv" || fail "missing export module table: $sc_export"
+  sc_modules7q=$(awk -F '\t' 'BEGIN{OFS="\t"}{print $1,$2,$3,$4,$5,$6,$7}' "$sc_export/modules.tsv" | sha256sum | cut -d ' ' -f 1)
+  test "$sc_modules7q" = d70674846228aa572873ac1b0da3eb249c87c0f4b6d4456f83c69d582944148c || fail "export modules first-seven-column digest mismatch actual=$sc_modules7q"
+  sc_leanq=$(sha "$(lean --print-prefix)/bin/lean")
+  test "$sc_leanq" = db7f559d05795e7af52e42bc966c90240a39dcb9712161c54c97afa546e20c00 || fail "lean toolchain digest mismatch actual=$sc_leanq"
+  sc_window=${COQ_E2B_WINDOW:-215}
+  sc_peak=${COQ_E2B_PARALLEL_PEAK_BYTES:-1677721600}
+  sc_jobs=${COQ_C3_JOBS:-2}
+  : > "$sc_out/chain.tsv"
+  sc_step=$sc_start
+  while test "$sc_step" -le "$sc_end"; do
+    sc_row=$(awk -F '\t' -v step="$sc_step" 'NR>1 && $1==step {print; exit}' reports/polyproof/cic-b2/c3-stdlib-steps.tsv)
+    test -n "$sc_row" || fail "missing stdlib step row $sc_step"
+    sc_class=$(printf '%s\n' "$sc_row" | cut -f2)
+    sc_root=$(printf '%s\n' "$sc_row" | cut -f3)
+    sc_linux=$(printf '%s\n' "$sc_row" | cut -f4)
+    sc_variants=$(printf '%s\n' "$sc_row" | cut -f5)
+    sc_tools=$sc_out/tools/$sc_linux
+    mkdir -p "$sc_tools"
+    sh reports/polyproof/coq-input-store.recipe linux "$sc_linux" "$sc_tools"
+    sc_variant_file=
+    if test "$sc_variants" != '-'; then
+      sc_variant_file=$(materialize_input_file "$sc_variants" "$sc_out/input")
+    fi
+    sc_dir=$sc_out/state/step$sc_step
+    if test -f "$sc_dir/receipt/step.tsv"; then
+      sc_prev=$sc_dir
+      printf 'step%s\treused\t%s\n' "$sc_step" "$sc_dir" >> "$sc_out/chain.tsv"
+      sc_step=$((sc_step + 1))
+      continue
+    fi
+    mkdir -p "$sc_dir"
+    sc_round=0
+    while :; do
+      sc_round=$((sc_round + 1))
+      set -- "$sc_export" "$sc_tools" "$sc_tools/run-ndjson-436" "$sc_prev" "$sc_dir" "$sc_jobs" "$sc_class" "$sc_root"
+      test -z "$sc_variant_file" || set -- "$@" "$sc_variant_file"
+      sc_rc=0
+      COQ_E2B_CON_LECHE="$sc_tools/con-leche" \
+      COQ_E2B_WINDOW="$sc_window" \
+      COQ_E2B_PARALLEL_PEAK_BYTES="$sc_peak" \
+      sh reports/polyproof/COQ-E2b3-step.recipe "$@" >> "$sc_dir/driver.log" 2>&1 || sc_rc=$?
+      printf 'round\t%s\trc\t%s\n' "$sc_round" "$sc_rc" >> "$sc_dir/rounds.tsv"
+      case $sc_rc in
+        0) break ;;
+        75) ;;
+        *) fail "stdlib step $sc_step failed rc=$sc_rc; see $sc_dir/driver.log" ;;
+      esac
+    done
+    for sc_required in summary.tsv classes.tsv class-table.tsv module-table.tsv admitted-targets.tsv; do
+      test -f "$sc_dir/$sc_required" || fail "stdlib step $sc_step missing $sc_required"
+    done
+    mkdir -p "$sc_dir/receipt"
+    stdlib_project_file "$sc_dir/class-table.tsv" "$sc_dir/receipt/class-table.projected.tsv"
+    stdlib_project_file "$sc_dir/module-table.tsv" "$sc_dir/receipt/module-table.projected.tsv"
+    stdlib_translation_digests "$sc_dir" "$sc_dir/receipt/translation-digests.projected.tsv"
+    {
+      printf 'step\t%s\n' "$sc_step"
+      printf 'rounds\t%s\n' "$sc_round"
+      printf 'admitted_targets_q\t%s\n' "$(sha "$sc_dir/admitted-targets.tsv")"
+      printf 'class_table_projected_q\t%s\n' "$(sha "$sc_dir/receipt/class-table.projected.tsv")"
+      printf 'module_table_projected_q\t%s\n' "$(sha "$sc_dir/receipt/module-table.projected.tsv")"
+      printf 'translation_digests_projected_q\t%s\n' "$(sha "$sc_dir/receipt/translation-digests.projected.tsv")"
+      printf 'summary_q\t%s\n' "$(sha "$sc_dir/summary.tsv")"
+    } > "$sc_dir/receipt/step.tsv"
+    printf 'step%s\texecuted\t%s\t%s\n' "$sc_step" "$sc_dir" "$(sha "$sc_dir/receipt/step.tsv")" >> "$sc_out/chain.tsv"
+    sc_prev=$sc_dir
+    sc_step=$((sc_step + 1))
+  done
+  printf 'STDLIB_CHAIN_OK state=%s receipt=%s\n' "$sc_prev" "$sc_out/chain.tsv"
+}
+
+case ${1-} in
+  pins)
+    pins ;;
+  matita)
+    test $# -ge 5 -a $# -le 6 || fail 'usage: COQ-C3-replay.recipe matita OUT_DIR TRANSLATOR CON_LECHE LEAN4LEAN [LEAN4LEAN_FUEL]'
+    pins
+    out=$2 translate=$3 con=$4 l4l=$5 l4lfuel=${6-}
+    for x in "$translate" "$con" "$l4l"; do test -x "$x" || fail "missing executable $x"; done
+    test -z "$l4lfuel" || test -x "$l4lfuel" || fail "missing executable $l4lfuel"
+    mkdir -p "$out/src" "$out/out" "$out/deps"
+    tar -xzf input/step21/matita_updated.tar.gz -C "$out/src"
+    sys=$(lean --print-prefix)
+    awk -F '\t' 'NR>1 && $1!="cic" && $1!="univs" && $1!="matita_hints_declaration" {print $1 "\t" $2}' reports/polyproof/cic-b2/matita-deps.tsv |
+    while IFS=$(printf '\t') read -r mod deps; do
+      test -f "$out/src/matita_updated/$mod.dk" || continue
+      : > "$out/deps/$mod.deps"
+      for d in $deps; do
+        case $d in cic|univs|matita_hints_declaration) ;; *) printf '%s\n' "$d" >> "$out/deps/$mod.deps" ;; esac
+      done
+      rc=0
+      LEAN_SYSROOT="$sys" LEAN_PATH="$out/out:$sys/lib/lean" "$translate" "$out/out" "$out/src/matita_updated/$mod.dk" "$out/deps/$mod.deps" > "$out/$mod.stdout" 2> "$out/$mod.stderr" || rc=$?
+      printf '%s\t%s\n' "$mod" "$rc" >> "$out/translate-rc.tsv"
+      test "$rc" = 0 || exit 1
+      conrc=0
+      "$con" --verified --jobs=1 "$out/out/$mod/candidates.ndjson" > "$out/out/$mod/con-leche.log" 2>&1 || conrc=$?
+      l4lrc=0
+      "$l4l" lean4lean "$out/out/$mod/candidates.ndjson" > "$out/out/$mod/l4l.log" 2>&1 || l4lrc=$?
+      route=fresh-replay final_l4lrc=$l4lrc
+      if test "$l4lrc" != 0 -a -n "$l4lfuel"; then
+        expected_q=$(awk -F '\t' -v module="$mod" 'NR>1 && $1==module {print $2; exit}' reports/polyproof/cic-b2/matita-l4l-timeout-inputs.tsv)
+        if test -n "$expected_q" -a "$(sha "$out/out/$mod/candidates.ndjson")" = "$expected_q"; then
+          fuelrc=0
+          "$l4lfuel" lean4lean "$out/out/$mod/candidates.ndjson" > "$out/out/$mod/l4l-fuel.log" 2>&1 || fuelrc=$?
+          route=fuel-rerun final_l4lrc=$fuelrc
+          printf '%s\t%s\t%s\t%s\n' "$mod" "$expected_q" "$fuelrc" "$route" >> "$out/fuel-verdicts.tsv"
+        fi
+      fi
+      printf '%s\t%s\t%s\t%s\t%s\n' "$mod" "$rc" "$conrc" "$final_l4lrc" "$route" >> "$out/module-verdicts.tsv"
+    done
+    printf 'MATITA_REPLAY_RC0 out=%s\n' "$out" ;;
+  stdlib-step)
+    shift
+    pins
+    test $# -ge 6 || fail 'usage: COQ-C3-replay.recipe stdlib-step SEED_ARCHIVE RESUME_ARCHIVE_OR_DASH BUILD_DIR NATIVE_L4L OUT_DIR JOBS [CLASS_CSV ROOT VARIANTS]'
+    sh reports/polyproof/coq-e2b3-step-window.recipe "$@" ;;
+  mathcomp-export)
+    shift
+    pins
+    test $# = 1 || fail 'usage: COQ-C3-replay.recipe mathcomp-export EXPORT_DIR'
+    sh reports/polyproof/COQ-E3-mathcomp-export.recipe input/step21/coqine-4883327df0d8bd43a3a5b2752f0752be3c650a00.tar.gz "$1" ;;
+  verify-mathcomp)
+    test $# = 3 || fail 'usage: COQ-C3-replay.recipe verify-mathcomp REPRODUCED_ROOT RECEIPT_DIR'
+    pins
+    mc_root=$2 mc_receipt=$3
+    if test -d "$mc_root/producer/records"; then
+      mc_records=$mc_root/producer/records
+    elif test -d "$mc_root/records"; then
+      mc_records=$mc_root/records
+    else
+      fail "missing MathComp records under $mc_root"
+    fi
+    mkdir -p "$mc_receipt/frozen"
+    mc_frozen_archive=$PWD/input/step21/mathcomp-records-chroot6.tar.zst
+    (cd "$mc_receipt/frozen" && zstd -dc "$mc_frozen_archive" 2>/dev/null | tar -xf - records 2>/dev/null) || (cd "$mc_receipt/frozen" && tar -xf "$mc_frozen_archive" records)
+    mc_stable() {
+      mc_records_dir=$1 mc_out_file=$2
+      : > "$mc_out_file"
+      find "$mc_records_dir" -mindepth 2 -maxdepth 2 -name row -type f | LC_ALL=C sort |
+      while IFS= read -r mc_row; do
+        mc_module=${mc_row%/row}
+        mc_module=${mc_module##*/}
+        awk -F '\t' -v module="$mc_module" 'BEGIN{OFS="\t"} NF < 7 {exit 1} {print module,$1,$2,$3,$4,$7}' "$mc_row" >> "$mc_out_file" || exit 1
+      done
+    }
+    mc_stable "$mc_records" "$mc_receipt/reproduced-stable-rows.tsv"
+    mc_stable "$mc_receipt/frozen/records" "$mc_receipt/frozen-stable-rows.tsv"
+    cmp -s "$mc_receipt/reproduced-stable-rows.tsv" "$mc_receipt/frozen-stable-rows.tsv" || fail 'MathComp stable record comparison failed'
+    mc_count=0 mc_exported=0 mc_limit=0 mc_refused=0
+    while IFS=$(printf '\t') read -r mc_module mc_status mc_rc mc_dk mc_dkq mc_message; do
+      mc_count=$((mc_count+1))
+      case $mc_status in
+        exported)
+          mc_exported=$((mc_exported+1))
+          mc_file=$mc_records/$mc_module/${mc_dk##*/}
+          test -f "$mc_file" || fail "missing emitted MathComp Dedukti file $mc_file"
+          mc_actual=$(sha "$mc_file")
+          test "$mc_actual" = "$mc_dkq" || fail "MathComp emitted digest mismatch $mc_module expected=$mc_dkq actual=$mc_actual" ;;
+        producer_limit) mc_limit=$((mc_limit+1)) ;;
+        coqine_refused) mc_refused=$((mc_refused+1)) ;;
+        *) fail "unnamed MathComp status $mc_status in $mc_module" ;;
+      esac
+    done < "$mc_receipt/reproduced-stable-rows.tsv"
+    test "$mc_count" = 42 || fail "MathComp reproduced denominator is $mc_count not 42"
+    {
+      printf 'rows\t%s\n' "$mc_count"
+      printf 'exported\t%s\n' "$mc_exported"
+      printf 'producer_limit\t%s\n' "$mc_limit"
+      printf 'coqine_refused\t%s\n' "$mc_refused"
+      printf 'stable_rows_q\t%s\n' "$(sha "$mc_receipt/reproduced-stable-rows.tsv")"
+      if test -f "$mc_root/receipt/producer.sha256"; then
+        printf 'producer_sha256_file_q\t%s\n' "$(sha "$mc_root/receipt/producer.sha256")"
+      else
+        printf 'producer_sha256_file_q\t-\n'
+      fi
+    } > "$mc_receipt/mathcomp-semantic.tsv"
+    printf 'MATHCOMP_SEMANTIC_OK rows=%s exported=%s producer_limit=%s coqine_refused=%s\n' "$mc_count" "$mc_exported" "$mc_limit" "$mc_refused" ;;
+  stdlib-steps)
+    stdlib_pins
+    stdlib_table_checks
+    cat reports/polyproof/cic-b2/c3-stdlib-steps.tsv ;;
+  stdlib-assemble)
+    test $# -ge 2 -a $# -le 3 || fail 'usage: COQ-C3-replay.recipe stdlib-assemble OUT_DIR [OVERLAY_COUNT|all]'
+    stdlib_pins
+    stdlib_assemble "$2" "${3:-all}" ;;
+  stdlib-chain)
+    test $# -ge 2 -a $# -le 5 || fail 'usage: COQ-C3-replay.recipe stdlib-chain OUT_DIR [START_STEP [END_STEP [INITIAL_STATE]]]'
+    stdlib_pins
+    stdlib_chain "$2" "${3:-8}" "${4:-18}" "${5-}" ;;
+  stdlib-validate-step)
+    test $# = 5 || fail 'usage: COQ-C3-replay.recipe stdlib-validate-step OUT_DIR STEP PRE_OVERLAY_COUNT END_OVERLAY_COUNT'
+    stdlib_pins
+    stdlib_validate_step "$2" "$3" "$4" "$5" ;;
+  stdlib-validate-all)
+    test $# -ge 2 -a $# -le 4 || fail 'usage: COQ-C3-replay.recipe stdlib-validate-all OUT_DIR [START_STEP [END_STEP]]'
+    stdlib_pins
+    stdlib_validate_all "$2" "${3:-8}" "${4:-18}" ;;
+  stdlib-compare)
+    test $# = 4 || fail 'usage: COQ-C3-replay.recipe stdlib-compare FRESH_STATE REFERENCE_STATE RECEIPT_DIR'
+    stdlib_pins
+    stdlib_compare "$2" "$3" "$4" ;;
+  verify-matita)
+    test $# = 2 || fail 'usage: COQ-C3-replay.recipe verify-matita OUT_DIR'
+    pins
+    awk -F '\t' 'NR>1 && $1!="run" {print $1 "/" $2 "\t" $3 "\t" $4}' reports/polyproof/cic-b2/matita-run8-artifacts.tsv |
+    while IFS=$(printf '\t') read -r rel bytes expect; do
+      f=$2/out/$rel
+      test -f "$f" || fail "missing replay output $f"
+      actual_bytes=$(wc -c < "$f" | tr -d ' ')
+      test "$actual_bytes" = "$bytes" || fail "bytes mismatch $f expected=$bytes actual=$actual_bytes"
+      actual=$(sha "$f")
+      test "$actual" = "$expect" || fail "digest mismatch $f expected=$expect actual=$actual"
+    done
+    printf 'MATITA_RUN8_DIGESTS_OK\n' ;;
+  verify-matita-semantic)
+    test $# = 4 || fail 'usage: COQ-C3-replay.recipe verify-matita-semantic ARCHIVED_RUN_ROOT FRESH_RUN_ROOT RECEIPT_DIR'
+    pins
+    archived=$2 fresh=$3 receipt=$4
+    mkdir -p "$receipt"
+    : > "$receipt/archived-projected.tsv"
+    : > "$receipt/fresh-projected.tsv"
+    modules=0
+    awk -F '\t' 'NR>1 && $1!="cic" && $1!="univs" && $1!="matita_hints_declaration" {print $1}' reports/polyproof/cic-b2/matita-deps.tsv |
+    while IFS= read -r mod; do
+      test -f "$archived/out/$mod/translation.tsv" || fail "untranslated archived module without named refusal: $mod"
+      test -f "$fresh/out/$mod/translation.tsv" || fail "untranslated fresh module without named refusal: $mod"
+      awk -F '\t' 'BEGIN{OFS="\t"} NR==1{print;next}{$5="<us_lower_projected>";print}' "$archived/out/$mod/translation.tsv" >> "$receipt/archived-projected.tsv"
+      awk -F '\t' 'BEGIN{OFS="\t"} NR==1{print;next}{$5="<us_lower_projected>";print}' "$fresh/out/$mod/translation.tsv" >> "$receipt/fresh-projected.tsv"
+    done
+    modules=$(awk -F '\t' 'NR>1 && $1!="cic" && $1!="univs" && $1!="matita_hints_declaration" {n++} END{print n+0}' reports/polyproof/cic-b2/matita-deps.tsv)
+    aq=$(sha "$receipt/archived-projected.tsv")
+    fq=$(sha "$receipt/fresh-projected.tsv")
+    test "$aq" = "$fq" || fail "unequal semantic digest archived=$aq fresh=$fq"
+    awk -F '\t' 'NR>1 && $1!="run" && $2!="translation.tsv" {print $1 "/" $2 "\t" $3 "\t" $4}' reports/polyproof/cic-b2/matita-run8-artifacts.tsv |
+    while IFS=$(printf '\t') read -r rel bytes expect; do
+      f=$fresh/out/$rel
+      test -f "$f" || fail "missing fresh non-translation artifact $f"
+      test "$(wc -c < "$f" | tr -d ' ')" = "$bytes" || fail "non-translation bytes mismatch $f"
+      test "$(sha "$f")" = "$expect" || fail "non-translation digest mismatch $f"
+    done
+    test -f "$fresh/module-verdicts.tsv" || fail 'missing fresh module-verdicts.tsv'
+    awk -F '\t' -v modules="$modules" '
+      NR==FNR { if (FNR>1) expected_route[$1]=$9; next }
+      {
+        rows++
+        route=(NF>=5?$5:"fresh-replay")
+        if($2 !~ /^[0-9]+$/ || $3 !~ /^[0-9]+$/ || $4 !~ /^[0-9]+$/) bad++
+        if($2!=0 || $3!=0 || $4!=0) bad++
+        if($3!=0) conbad++
+        if($4!=0) l4lbad++
+        if(seen[$1]++) bad++; if(!($1 in expected_route) || route != expected_route[$1]) routebad++
+        if(expected_route[$1]=="fuel-rerun") fuel++
+      }
+      END{
+        if(rows!=modules || bad || routebad || fuel!=3) exit 1
+        printf "matita_modules=%d con_refusals=%d l4l_refusals=%d fuel_overrides=%d\n",rows,conbad+0,l4lbad+0,fuel+0 > "/dev/stderr"
+      }
+    ' reports/polyproof/cic-b2/matita-wy-checkers.tsv "$fresh/module-verdicts.tsv" 2> "$receipt/matita-verdict-summary.txt" || fail 'fresh Matita verdict table is not exact 32 rc0 rows joined to pinned routes'
+    awk -F '\t' -v modules="$modules" '
+      NR>1 {
+        rows++
+        if ($3 != 0 || $4 != 0 || $6 != 0 || $5 != $7 || $5 == 0) bad++
+        if ($1 ~ /^(matita_arithmetics_factorial|matita_arithmetics_chebyshev_factorization|matita_arithmetics_chebyshev_psi_bounds)$/) {
+          fuel++
+          if ($8 != "37c48e36943d86508f08e833255ea4dd5bd72067d2934f538ce59a0f35b10b9c" || $9 != "fuel-rerun") bad++
+        } else if ($8 != "32967447892e727be42353467895683a85303bd35955224dc01b0737fe5c0e29" || $9 != "fresh-replay") bad++
+        print $1 "\t" $2
+      }
+      END { if (rows != modules || fuel != 3 || bad) exit 1 }
+    ' reports/polyproof/cic-b2/matita-wy-checkers.tsv > "$receipt/matita-checker-inputs.tsv" || fail 'Matita checker acceptance table is not exact 32/32 dual acceptance with three fuel overrides'
+    while IFS=$(printf '\t') read -r mod expectq; do
+      test -f "$fresh/out/$mod/candidates.ndjson" || fail "missing fresh Matita candidates for $mod"
+      actualq=$(sha "$fresh/out/$mod/candidates.ndjson")
+      test "$actualq" = "$expectq" || fail "Matita checker input mismatch $mod expected=$expectq actual=$actualq"
+    done < "$receipt/matita-checker-inputs.tsv"
+    needq reports/polyproof/cic-b2/matita-law-table.tsv fcea04aba1758dc65d1a35d32c837178962fcb5165cd58534ecdd3207fa1fd54
+    needq reports/polyproof/cic-b2/matita-run8-controls.tsv e27fe126530a6a24e9c8376b5905d438b02da7dd5f42c0985cb23dbb6ef4f550
+    {
+      printf 'matita_modules\t%s\n' "$modules"
+      printf 'archived_projected_q\t%s\n' "$aq"
+      printf 'fresh_projected_q\t%s\n' "$fq"
+      cat "$receipt/matita-verdict-summary.txt"
+      printf 'checker_inputs_q\t%s\n' "$(sha "$receipt/matita-checker-inputs.tsv")"
+      printf 'checker_table_q\t%s\n' "$(sha reports/polyproof/cic-b2/matita-wy-checkers.tsv)"
+      printf 'checker_rows\t%s\n' "$(awk -F '\t' 'NR>1{n++}END{print n+0}' reports/polyproof/cic-b2/matita-wy-checkers.tsv)"
+      printf 'checker_dual_accepted\t%s\n' "$(awk -F '\t' 'NR>1 && $3==0 && $4==0 && $6==0 && $5==$7 && $5>0{n++}END{print n+0}' reports/polyproof/cic-b2/matita-wy-checkers.tsv)"
+      printf 'fuel_overrides\t%s\n' "$(awk -F '\t' 'NR>1 && $9=="fuel-rerun"{n++}END{print n+0}' reports/polyproof/cic-b2/matita-wy-checkers.tsv)"
+    } > "$receipt/matita-semantic.tsv"
+    printf 'MATITA_SEMANTIC_DIGESTS_OK q=%s\n' "$fq" ;;
+  aggregate-verify)
+    test $# = 6 || fail 'usage: COQ-C3-replay.recipe aggregate-verify MATITA_ARCHIVED_ROOT MATITA_FRESH_ROOT STDLIB_STAGE MATHCOMP_RECORDS RECEIPT_DIR'
+    pins
+    receipt=$6
+    mkdir -p "$receipt"
+    sh "$0" verify-matita-semantic "$2" "$3" "$receipt" > "$receipt/matita.stdout" 2> "$receipt/matita.stderr" || fail 'matita aggregate verification failed'
+    stage=$4
+    test -f "$stage/summary.tsv" || fail 'missing stdlib summary.tsv'
+    test -f "$stage/class-table.tsv" || fail 'missing stdlib class-table.tsv'
+    test "$(wc -l < "$stage/class-table.tsv" | tr -d ' ')" = 91558 || fail 'stdlib class-table row count is not 91557 plus header'
+    awk -F '\t' '$1=="classification_complete"&&$2==1{c=1}$1=="declarations_with_rows"&&$2==91557{d=1}$1=="declarations_unchecked"&&$2==0{u=1}$1=="declarations_dual_admitted"{a=$2}$1=="declarations_named"{n=$2}END{if(!(c&&d&&u&&a==67303&&n==24254&&a+n==91557))exit 1}' "$stage/summary.tsv" || fail 'stdlib denominator or unchecked partition failed'
+    needq reports/polyproof/cic-b2/matita-wy-checkers.tsv 55c4af3d29aa1fe3aed4fef0dc734ef4fc8b7cbd7ac7687a0bb2fb4d691865fa
+    awk -F '\t' 'NR>1{rows++; if($3!=0||$4!=0||$6!=0)bad++; if($1~/^(matita_arithmetics_factorial|matita_arithmetics_chebyshev_factorization|matita_arithmetics_chebyshev_psi_bounds)$/){fuel++; if($8!="37c48e36943d86508f08e833255ea4dd5bd72067d2934f538ce59a0f35b10b9c")bad++}else if($8!="32967447892e727be42353467895683a85303bd35955224dc01b0737fe5c0e29")bad++}END{if(rows!=32||fuel!=3||bad)exit 1}' reports/polyproof/cic-b2/matita-wy-checkers.tsv || fail 'Matita two-kernel acceptance table or exact fuel routing mismatch'
+    needq reports/polyproof/cic-b2/matita-l4l-timeout-inputs.tsv ffd9c834014e7ba7d7656c841f81a009df03ef834744cfc170d13fbe51f0ccb8
+    records=$5
+    count=0; exported=0; refused=0
+    for row in "$records"/*/row; do
+      test -f "$row" || continue
+      count=$((count+1))
+      class=$(cut -f1 "$row")
+      case $class in
+        exported)
+          dk=$(cut -f3 "$row")
+          test -f "$(dirname "$row")/$(basename "$dk")" || fail "exported MathComp module without dk: $row"
+          exported=$((exported+1)) ;;
+        producer_limit|coqine_refused) refused=$((refused+1)) ;;
+        *) fail "unnamed MathComp producer row $row class=$class" ;;
+      esac
+    done
+    test "$count" = 42 || fail "MathComp producer denominator is $count not 42"
+    test $((exported+refused)) = "$count" || fail 'MathComp producer partition mismatch'
+    frozen="$receipt/mathcomp-frozen-records"
+    mkdir -p "$frozen"
+    (cd "$frozen" && zstd -dc "$root/input/step21/mathcomp-records-chroot6.tar.zst" 2>/dev/null | tar -xf - records 2>/dev/null) || (cd "$frozen" && tar -xf "$root/input/step21/mathcomp-records-chroot6.tar.zst" records)
+    for row in "$records"/*/row; do
+      rel=${row#$records/}
+      test -f "$frozen/records/$rel" || fail "missing frozen MathComp inventory row $rel"
+      cmp -s "$row" "$frozen/records/$rel" || fail "MathComp inventory row mismatch $rel"
+    done
+    {
+      printf 'stdlib_denominator\t91557\n'
+      printf 'stdlib_dual_admitted\t%s\n' "$(awk -F '\t' '$1=="declarations_dual_admitted"{print $2}' "$stage/summary.tsv")"
+      printf 'stdlib_named\t%s\n' "$(awk -F '\t' '$1=="declarations_named"{print $2}' "$stage/summary.tsv")"
+      printf 'mathcomp_producer_rows\t%s\n' "$count"
+      printf 'mathcomp_exported\t%s\n' "$exported"
+      printf 'mathcomp_named_refusals\t%s\n' "$refused"
+      printf 'matita_projected_q\t%s\n' "$(awk -F '\t' '$1=="fresh_projected_q"{print $2}' "$receipt/matita-semantic.tsv")"
+    } > "$receipt/aggregate.tsv"
+    printf 'C3_AGGREGATE_VERIFY_OK receipt=%s\n' "$receipt/aggregate.tsv" ;;
+  verify-stdlib-executions)
+    test $# = 1 || fail 'usage: COQ-C3-replay.recipe verify-stdlib-executions'
+    pins
+    se_table=reports/polyproof/cic-b2/c3-stdlib-step-executions.tsv
+    needq "$se_table" 635d4b580dbac90cc21599abe2ff38a6dbb07c2c95d5d4a860c313d374c82c59
+    test "$(wc -l < "$se_table" | tr -d ' ')" = 12 || fail 'stdlib execution receipt table row count is not 11 plus header'
+    awk -F '\t' 'NR==1{if($1!="step"||$2!="job"||$3!="rounds"||$4!="compare_q"||$5!="step_q"||$6!="chain_q")exit 1;next} NF!=6||seen[$1]++||$1!~/^(8|9|1[0-8])$/||$2==""||$3!~/^[0-9]+$/||$4!~/^[0-9a-f]{64}$/||$5!~/^[0-9a-f]{64}$/||$6!~/^[0-9a-f]{64}$/{bad++} END{if(NR!=12||bad)exit 1}' "$se_table" || fail 'stdlib execution receipt table shape is not exact'
+    while IFS=$(printf '\t') read -r se_step se_job se_rounds se_compareq se_stepq se_chainq; do
+      case $se_step in step) continue ;; esac
+      se_dir=
+      for se_candidate in reports/polyproof/cic-b2/c3-step${se_step}-exec reports/polyproof/cic-b2/c3-step${se_step}-exec-*; do
+        test -d "$se_candidate" && se_dir=$se_candidate && break
+      done
+      test -n "$se_dir" || fail "missing executable receipt directory for step $se_step"
+      test "$(sha "$se_dir/stdlib-compare.tsv")" = "$se_compareq" || fail "stdlib compare receipt mismatch step=$se_step"
+      test "$(sha "$se_dir/step.tsv")" = "$se_stepq" || fail "stdlib step receipt mismatch step=$se_step"
+      test "$(sha "$se_dir/chain.tsv")" = "$se_chainq" || fail "stdlib chain receipt mismatch step=$se_step"
+      awk -v job="$se_job" -v rounds="$se_rounds" '$1=="job"{j=($2==job)}$1=="rounds"{r=($2==rounds)}END{exit !(j&&r)}' "$se_dir/receipt-index.tsv" || fail "stdlib receipt index mismatch step=$se_step"
+    done < "$se_table"
+    se18=$(awk -F '\t' '$1==18{print $4;exit}' "$se_table")
+    test "$se18" = 0aa53c409ef7d3f4eec0a0eeb2af1162cf0207731c1c29d811aa55d257b1c9cb || fail 'step18 executable compare receipt is not the pinned final boundary'
+    awk -F '\t' '$1=="admitted-targets.tsv"&&$2=="961255b4640fb7c0b130dad60d5f50905fcf4e666895023a24ee4ad039421022"{ok=1}END{exit !ok}' reports/polyproof/cic-b2/c3-step18-exec-r4/stdlib-compare.tsv || fail 'step18 final admitted-target digest mismatch'
+    printf 'STDLIB_EXECUTIONS_OK steps=11 q=%s\n' "$(sha "$se_table")" ;;
+  verify-cic)
+    test $# = 7 || fail 'usage: COQ-C3-replay.recipe verify-cic MATITA_ARCHIVED_ROOT MATITA_FRESH_ROOT STDLIB_FRESH_STATE STDLIB_REFERENCE_STATE MATHCOMP_ROOT RECEIPT_DIR'
+    pins
+    cv_receipt=$7
+    mkdir -p "$cv_receipt"
+    sh "$0" verify-matita-semantic "$2" "$3" "$cv_receipt/matita"
+    sh "$0" stdlib-compare "$4" "$5" "$cv_receipt/stdlib"
+    sh "$0" verify-mathcomp "$6" "$cv_receipt/mathcomp"
+    {
+      printf 'matita_semantic_q\t%s\n' "$(sha "$cv_receipt/matita/matita-semantic.tsv")"
+      printf 'stdlib_compare_q\t%s\n' "$(sha "$cv_receipt/stdlib/stdlib-compare.tsv")"
+      printf 'mathcomp_semantic_q\t%s\n' "$(sha "$cv_receipt/mathcomp/mathcomp-semantic.tsv")"
+    } > "$cv_receipt/cic-verify.tsv"
+    printf 'CIC_VERIFY_OK receipt=%s sha256=%s\n' "$cv_receipt/cic-verify.tsv" "$(sha "$cv_receipt/cic-verify.tsv")" ;;
+  replay)
+    test $# = 3 || fail 'usage: COQ-C3-replay.recipe replay ARCHIVE_ROOT NEW_OUTPUT_DIR'
+    pins
+    archive=$2 output=$3
+    mkdir -p "$output/receipt"
+    for rel in matita-archived matita-fresh stdlib-stage mathcomp-records; do
+      test -e "$archive/$rel" || fail "missing accepted replay object $archive/$rel"
+    done
+    sh "$0" aggregate-verify "$archive/matita-archived" "$archive/matita-fresh" "$archive/stdlib-stage" "$archive/mathcomp-records" "$output/receipt"
+    test -f "$output/receipt/aggregate.tsv" || fail 'missing produced receipt aggregate.tsv'
+    printf 'C3_REPLAY_OK receipt=%s
+' "$output/receipt/aggregate.tsv" ;;
+  *) fail 'usage: COQ-C3-replay.recipe pins|replay|matita|stdlib-step|stdlib-steps|stdlib-assemble|stdlib-chain|stdlib-compare|stdlib-validate-step|stdlib-validate-all|mathcomp-export|verify-matita|verify-matita-semantic|verify-mathcomp|verify-cic|verify-stdlib-executions|aggregate-verify ...' ;;
+esac

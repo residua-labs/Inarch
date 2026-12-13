@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+import csv
+import gzip
+import hashlib
+import re
+import sys
+from collections import Counter, defaultdict
+from pathlib import Path
+
+
+def require(condition, description):
+    if not condition:
+        raise SystemExit(f"Coq archive receipt: {description}")
+
+
+def digest(path):
+    if not path.is_file():
+        return "-"
+    with path.open("rb") as data:
+        return hashlib.file_digest(data, "sha256").hexdigest()
+
+
+def rows(path):
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rt", encoding="utf-8", newline="") as data:
+        for row in csv.DictReader(data, delimiter="\t", quoting=csv.QUOTE_NONE):
+            require(None not in row and None not in row.values(), f"malformed row in {path.name}")
+            yield row
+
+
+def module_stem(name):
+    return re.sub(r"[._]", "__", name)
+
+
+def by_key(entries, key):
+    result = {}
+    for entry in entries:
+        identity = key(entry)
+        require(identity not in result, f"duplicate key {identity}")
+        result[identity] = entry
+    return result
+
+
+def verify_manifest(directory, manifest):
+    for line in manifest.read_text().splitlines():
+        expected, path = line.split("  ", 1)
+        require(digest(directory / path) == expected, f"digest mismatch: {manifest.name} {path}")
+
+
+archive = Path(sys.argv[1])
+base = Path(sys.argv[2])
+output = Path(sys.argv[3])
+producer, joined = archive / "export", archive / "prev"
+report = base / "reports/polyproof"
+output.mkdir(parents=True, exist_ok=True)
+pins = {
+    "export/export.sha256": "3f15f8b0e9f6b825281bb3154798095f42062664c0667f9319634642376f7999",
+    "export/modules.tsv": "9993ec00b6b53fb912ed09e5c0f282e55c215875fbb61b1388d1115495279220",
+    "export/dependencies.tsv": "f0f2ea863603c2f9d1968c6096f1a2ede51e99dde73398c99a32bfd882853cf7",
+    "prev/class-table.tsv": "2d2fbe3db8f38323c7ed1a2ab143fd604115453527fd0b229943fe4b84d86bc6",
+    "prev/admitted-targets.tsv": "961255b4640fb7c0b130dad60d5f50905fcf4e666895023a24ee4ad039421022",
+    "prev/summary.tsv": "4776f715b545fd073d0b30afbcf7b37f66e6d8cdc4ad0fd5041e646ee8e2fe42",
+    "prev/classes.tsv": "bafb32eec2bed94f58b38fcecd5a4ba3b78d5ea1de7acfa548e97f68cb818e00",
+    "prev/module-table.tsv": "49674b8be2b068d30dfabff280e4e80fe158d97b50f09bf0f38434a32a114b6e",
+}
+for path, expected in pins.items():
+    require(digest(archive / path) == expected, f"historical output differs: {path}")
+
+modules = by_key(rows(producer / "modules.tsv"), lambda row: row["module"])
+terminal = by_key(rows(joined / "module-table.tsv"), lambda row: row["module"])
+order = {name: int(module["order"]) for name, module in modules.items()}
+require(len(modules) == 562 and modules.keys() == terminal.keys() and
+        list(order.values()) == list(range(1, 563)), "producer and join module inventory")
+stems = {module_stem(name): name for name in modules}
+require(len(stems) == len(modules), "duplicate export module stem")
+imports = defaultdict(dict)
+for edge in rows(producer / "dependencies.tsv"):
+    consumer, provider = edge["module"], edge["dependency"]
+    require(consumer in order and provider in order and order[provider] < order[consumer] and
+            provider not in imports[consumer], f"invalid producer edge {consumer} -> {provider}")
+    imports[consumer][provider] = None
+
+class_rows = defaultdict(list)
+accepted = []
+for row in rows(joined / "class-table.tsv"):
+    class_rows[row["module"]].append(row)
+    if row["status"] == "accepted":
+        accepted.append(row)
+accepted_keys = ("module", "row", "declaration", "declaration_q", "candidate_target", "target_q", "axioms")
+projection = [tuple(row[field] for field in accepted_keys) for row in accepted]
+require(projection == [tuple(row[field] for field in accepted_keys)
+                       for row in rows(joined / "admitted-targets.tsv")], "admitted join projection")
+inventory = report / "coq-d2-dual-admitted-inventory.tsv.gz"
+inventory_keys = (*accepted_keys[:4], "target", *accepted_keys[5:])
+require([tuple(row[field] for field in inventory_keys) for row in accepted] ==
+        [tuple(row[field] for field in inventory_keys) for row in rows(inventory)],
+        "admitted inventory projection")
+require(len(class_rows.keys() - modules.keys()) == 0, "unexpected source module in class table")
+
+receipt_files = {
+    "translation_q": "translation.tsv", "candidates_q": "candidates.ndjson",
+    "translate_log_q": "translate.log",
+    "translate_time_q": "translate.time", "con_leche_log_q": "con-leche.log",
+    "con_leche_time_q": "con-leche.time", "lean4lean_log_q": "lean4lean.log",
+    "lean4lean_time_q": "lean4lean.time", "inventory_q": "inventory.tsv",
+    "inventory_log_q": "inventory.log", "inventory_time_q": "inventory.time",
+    "missing_dependencies_q": "missing-dependencies.tsv", "prefix_q": "prefix.sha256",
+}
+ledger_columns = ("order", "module", "status", "source_rows", "candidates", "con_leche_rc",
+                  "lean4lean_rc", "dk_q", "candidates_q", "con_leche_log_q", "lean4lean_log_q",
+                  "snapshot_q", "premises_q", "missing_dependencies_q", "prefix_q")
+ledger = []
+counts = Counter()
+for name, module in modules.items():
+    stem = module_stem(name)
+    directory = joined / stem
+    check_path = directory / "check.tsv"
+    checks = list(rows(check_path))
+    require(len(checks) == 1, f"expected one terminal receipt for {name}")
+    check = checks[0]
+    result = terminal[name]
+    for field in result.keys() & check.keys():
+        require(check[field] == result[field], f"join receipt differs for {name}:{field}")
+    for source, target in (("status", "producer_status"), ("rc", "producer_rc"),
+                           ("log_q", "producer_log_q"), ("order", "order"), ("dk_q", "dk_q"),
+                           ("dk", "dk"), ("vo_q", "vo_q")):
+        require(module[source] == result[target], f"producer receipt differs for {name}:{source}")
+    counts[check["status"]] += 1
+    for field, filename in receipt_files.items():
+        require(digest(directory / filename) == check[field], f"changed receipt artifact {name}:{filename}")
+    snapshot = joined / "CoqTable" / f"{stem}.olean"
+    require(digest(snapshot) == check["snapshot_q"], f"changed checked snapshot {name}")
+    present = set()
+    missing = set()
+    proof_rows = []
+    if module["status"] == "exported":
+        source_path = producer / module["dk"]
+        require(digest(source_path) == check["dk_q"] and
+                source_path.stat().st_size == int(check["source_bytes"]), f"changed export {name}")
+        verify_manifest(directory, directory / "prefix.sha256")
+        missing_rows = list(rows(directory / "missing-dependencies.tsv"))
+        missing = {row["module"] for row in missing_rows}
+        dependency_bytes = (directory / "dependencies.tsv").read_bytes()
+        if hashlib.sha256(dependency_bytes).hexdigest() != check["premises_q"]:
+            # A later overlay replaced Datatypes' file with the foundation load list.
+            dependency_bytes = "".join(
+                f"{module_stem(provider)}\n" for provider in imports[name] if provider not in missing
+            ).encode()
+            require(hashlib.sha256(dependency_bytes).hexdigest() == check["premises_q"],
+                    f"unrecoverable receipt dependencies for {name}")
+            counts["dependency_files_recovered"] += 1
+        dependencies = dependency_bytes.decode().splitlines()
+        require(all(stem in stems for stem in dependencies), f"unknown provider in {name}")
+        present = {stems[stem] for stem in dependencies}
+        require(len(present) == len(dependencies) and len(missing) == len(missing_rows) and
+                not present & missing and (present | missing) <= imports[name].keys(),
+                f"invalid receipt dependency inventory for {name}")
+        require(all(terminal[dep]["snapshot_q"] != "-" for dep in present),
+                f"missing provider snapshot for {name}")
+        counts["dependency_edges_present"] += len(present)
+        counts["dependency_edges_historical_missing"] += len(missing)
+        counts["dependency_edges_unlisted"] += len(imports[name].keys() - present - missing)
+        counts["dependency_edges_dual_checked"] += len(present) if check["status"] == "dual_checked" else 0
+        source = list(rows(directory / "inventory.tsv"))
+        declared = class_rows[name]
+        require(len(source) == len(declared) == int(check["source_rows"]), f"source denominator for {name}")
+        for source_row, class_row in zip(source, declared):
+            for field in ("row", "declaration", "bytes", "declaration_q", "target"):
+                require(source_row[field] == class_row[field], f"source identity mismatch {name}:{field}")
+            require(class_row["order"] == module["order"] and class_row["dk_q"] == module["dk_q"],
+                    f"source module identity mismatch {name}")
+        proof_rows = [row for row in declared if row["status"] == "accepted"]
+        targets = list(rows(directory / "targets.tsv"))
+        axioms = list(rows(directory / "axioms.tsv"))
+        require(len(proof_rows) == len(targets) == len(axioms) == int(check["candidates"]),
+                f"admitted count mismatch {name}")
+        for row, target, axiom in zip(proof_rows, targets, axioms):
+            require(all(target[field] == row[field] for field in ("row", "candidate_target", "target_q")),
+                    f"target digest mismatch {name}:{row['row']}")
+            require(axiom["row"] == row["row"] and axiom["target"] == row["candidate_target"] and
+                    axiom["closure"] == row["axioms"], f"axiom mismatch {name}:{row['row']}")
+        if proof_rows:
+            require(check["status"] == "dual_checked" and check["con_leche_rc"] == check["lean4lean_rc"] == "0",
+                    f"no dual kernel acceptance for {name}")
+            con = (directory / "con-leche.log").read_text()
+            l4l = (directory / "lean4lean.log").read_text()
+            require(re.search(r"^con-leche: accepted [1-9][0-9]* declarations \(--verified\)$", con, re.M) and
+                    re.search(r"\tlean4lean\taccept\t0\t[1-9][0-9]*\t-\s*$", l4l),
+                    f"kernel acceptance log missing for {name}")
+        require(int(result["admitted"]) == len(proof_rows) and int(result["unchecked"]) == 0 and
+                int(result["named"]) == len(source) - len(proof_rows), f"join coverage mismatch {name}")
+    else:
+        require(check["status"] == module["status"] and check["premises_q"] == "-" and
+                not class_rows.get(name) and digest(directory / "producer.log") == module["log_q"],
+                f"producer refusal differs for {name}")
+    ledger.append([check[field] for field in ledger_columns] + [digest(check_path), len(present), len(missing)])
+
+controls = {}
+for name, expected in (("class3", 19), ("class4", 4)):
+    recorded = list(rows(report / f"COQ-E2b3-{name}-controls.tsv"))
+    require(len(recorded) == expected and len({row["mutant_q"] for row in recorded}) == expected and
+            all(row["con_leche_rc"] == "1" and row["lean4lean_rc"] == "1" for row in recorded),
+            f"refusal coverage differs in {name}")
+    controls[f"{name}_controls"] = len(recorded)
+
+closure_counts = Counter(row["axioms"] for row in accepted)
+require(len(accepted) == 67303 and closure_counts[""] == 67058 and
+        sum(map(len, class_rows.values())) == 91557, "accepted and residual partition")
+require(counts["dual_checked"] == 351 and counts["no_candidates"] == 194 and
+        counts["coqine_refused"] == 16 and counts["producer_limit"] == 1, "module partition")
+with (output / "module-receipts.tsv").open("w", newline="") as data:
+    writer = csv.writer(data, delimiter="\t", lineterminator="\n")
+    writer.writerow((*ledger_columns, "check_q", "dependency_edges", "missing_dependencies"))
+    writer.writerows(ledger)
+with (output / "verification.tsv").open("w") as data:
+    print("metric\tvalue", file=data)
+    for metric, value in {
+        "producer_modules": len(modules), "producer_edges": sum(map(len, imports.values())),
+        "producer_acyclic": 1, "source_rows": sum(map(len, class_rows.values())),
+        "admitted_dual": len(accepted), "admitted_no_axioms": closure_counts[""],
+        "admitted_with_axioms": len(accepted) - closure_counts[""], **dict(sorted(counts.items())), **controls,
+    }.items():
+        print(f"{metric}\t{value}", file=data)

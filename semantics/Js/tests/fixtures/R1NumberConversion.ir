@@ -1,0 +1,11 @@
+// provenance: esmeta@e7f40a8742725884f3bdb31ad17bd70efedfa71f via producer
+@main def main() = {
+  print ([number] 18446744073709553665)
+  print ([approx-number] 18446744073709553665)
+  print ([number] (/ (** 10 400) (** 10 399)))
+  print ([number] (/ -1 (** 10 340)))
+  print ([number] (/ 1 (** 10 340)))
+  print ([number] (** 10 400))
+  print ([number] +INF)
+  print ([approx-number] -INF)
+}

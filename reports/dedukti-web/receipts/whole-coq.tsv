@@ -1,0 +1,14 @@
+field	value
+library_q	59be1f4acbbddfcf97d1c9e618c6c88743f296902797a970b67afb1e6c59b9a4
+tool_q	6364c22c41e4f3adc23fc9b3cb8c310c58adc2e7234a36b7542b3e7bd45b01ec
+source	Coq 8.16.1+dfsg-1+b2, CoqInE 4883327df0d8, Step18v cumulative join
+source_partition	562 modules, 545 exported, 16 CoqInE refusals and 1 producer timeout
+join	67768 producer dependency edges in strict order, 91557 declarations in the checked root join
+admitted	67303 dual-checked, 24254 named in ten classes, 0 unchecked
+axioms	67058 empty, 245 nonempty: Quot.sound 225, propext 193, Classical.choice 152
+controls	19/19 class3 and 4/4 late class4 refused by both kernels
+class_table_q	2d2fbe3db8f38323c7ed1a2ab143fd604115453527fd0b229943fe4b84d86bc6
+admitted_targets_q	961255b4640fb7c0b130dad60d5f50905fcf4e666895023a24ee4ad039421022
+module_receipts_q	df3b8cd586ed0454e156ea329416269dbd774e369cf39fcb3f42aa125d8f0964
+verification_q	4874aebfbce6df1786c201dfc6a79d763799cca367462a4bc9992bfc7afa41c4
+scope	Per-module receipts bind both kernel verdicts to the checked streams. Premises digests bind the ordered provider names.

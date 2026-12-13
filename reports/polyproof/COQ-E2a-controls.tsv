@@ -1,0 +1,10 @@
+control	target	con_leche_rc	lean4lean_rc	refusal
+product	Coq__Init__Datatypes.IDProp	-	-	product_annotation
+positivity	Coq__Init__Wf.Acc	-	-	kernel_or_conversion
+below	Coq__Init__Nat.even	-	-	fix_non_subterm
+varying	Coq__Init__Nat.tail__addmul	-	-	level_or_type_unsat
+indexed	Coq__Init__Peano.le__ind	-	-	level_or_type_unsat
+packed	Coq__Init__Wf.Fix__F__2	-	-	level_or_type_unsat
+fix	Coq__Init__Nat.add	-	-	fix_non_subterm
+match	Coq__Init__Nat.pred	-	-	level_or_type_unsat
+universe	CoqE1__Values.type__control	-	-	target_sort_disjoint

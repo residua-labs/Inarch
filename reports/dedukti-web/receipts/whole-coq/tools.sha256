@@ -1,0 +1,5 @@
+16fda9d4c18ef79334d76b7f04999973910116d0497fa4f65bc45540d1556ded  reports/dedukti-web/receipts/whole-coq/producer.tsv
+813b4bd503b842218de14ea6a578252c2be83cd716c79f944662cb5bc0568cfa  reports/dedukti-web/receipts/whole-coq/final-wave.tsv
+5b09f57a5e7d768a22af21c74f6da4b78da6f53a960c107380915c39aed9249f  reports/dedukti-web/receipts/whole-coq/overlays.tsv
+990b571a763be5166fc34711e215d08c80f6923dce6fefd552bbc3d8fdd19484  reports/polyproof/COQ-E2b3-join.recipe
+4c9c429facb6d87b654d1a7cd96cf13ad42d7a95c50044198e3b3d4281444d81  reports/dedukti-web/receipts/whole-coq/verify-receipts.recipe

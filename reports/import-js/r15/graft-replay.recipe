@@ -1,0 +1,83 @@
+#!/bin/sh
+set -eu
+export LC_ALL=C
+ulimit -s 131072
+ulimit -c 0
+
+input=$PWD/graft-js-inputs
+out=$PWD/out/graft-js-r15
+mkdir -p "$out"
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT HUP INT TERM
+src=$scratch/source
+external=$scratch/external
+build=$scratch/build
+mkdir -p "$src" "$external" "$build/Lib" "$build/Rhizome/Store"
+tar -xzf "$input/source.tar.gz" -C "$src"
+tar -xzf "$input/external.tar.gz" -C "$external"
+
+evidence=reports/import-js/r15
+printf 'SOURCE %s\n' "$(cat "$input/source-revision")"
+printf 'EXTERNAL %s\n' "$(cat "$input/external-revision")"
+sha256sum "$input/source.tar.gz" "$input/external.tar.gz"
+toolchain=$(cat "$src/lean-toolchain")
+tc=$(lean "+$toolchain" --print-prefix)
+lean=$tc/bin/lean
+leanc=$tc/bin/leanc
+"$lean" --version
+(cd "$tc/bin" && sha256sum lean leanc) >"$out/toolchain.sha256"
+(
+  cd "$input"
+  printf '%s  sqlite3.h\n' d6c84557261893439b341d2e6c35187ae3ea24fbfd843ad94616f72d89242b8c |
+    sha256sum --status -c
+  sha256sum sqlite3.h
+) >>"$out/toolchain.sha256"
+printf '%s  cc\n' "$(sha256sum <"$(command -v cc)" | awk '{print $1}')" >>"$out/toolchain.sha256"
+cc -O2 -fPIC -I"$tc/include" -I"$input" -c \
+  -o "$build/rsqlite_ffi.o" "$src/hyper/rhizome/store/rsqlite_ffi.c"
+
+cp "$src/lib/Word32.rsd" "$build/Lib/Word32.lean"
+{ printf 'import Lib.Word32\n'; cat "$src/lib/Word64.rsd"; } >"$build/Lib/Word64.lean"
+{ printf 'import Lib.Word64\n'; cat "$src/lib/Sha256.rsd"; } >"$build/Lib/Sha256.lean"
+cp "$src/hyper/rhizome/store/Hex.rsd" "$build/Rhizome/Store/Hex.lean"
+cp "$src/hyper/rhizome/store/GraphStore.rsd" "$build/GraphStore.lean"
+cp "$src/tools/import-js/Finalize.rsd" "$build/Finalize.lean"
+(
+  cd "$build"
+  export LEAN_PATH=$build
+  for module in Lib/Word32 Lib/Word64 Lib/Sha256 Rhizome/Store/Hex GraphStore Finalize; do
+    printf 'BUILD %s\n' "$module"
+    "$lean" -s131072 -o "$module.olean" -c "$module.c" "$module.lean"
+    "$leanc" -O2 -fPIC -c -o "$module.o" "$module.c"
+  done
+  cc -o "$build/r15-finalize" \
+    Lib/Word32.o Lib/Word64.o Lib/Sha256.o Rhizome/Store/Hex.o GraphStore.o Finalize.o \
+    rsqlite_ffi.o -L"$tc/lib/lean" -lleanshared -l:libsqlite3.so.0 \
+    -Wl,-rpath,"$tc/lib/lean"
+)
+command -v jq
+(cd "$build" && sha256sum r15-finalize) >>"$out/toolchain.sha256"
+libraries=$(ldd "$build/r15-finalize")
+for name in libleanshared.so libsqlite3.so.0; do
+  resolved=$(printf '%s\n' "$libraries" | awk -v name="$name" '$1 == name && $2 == "=>" { print $3 }')
+  test -f "$resolved"
+  printf '%s  %s\n' "$(sha256sum <"$resolved" | awk '{print $1}')" "$name" >>"$out/toolchain.sha256"
+done
+(cd "$src" && sha256sum -b "$evidence/MANIFEST.tsv" "$evidence/r15-closure.json" \
+  "$evidence/evidence/r15-proof113-gate.json" "$evidence/evidence/r15-proof113-gate-job.log" \
+  "$evidence/evidence/r15-proof113-axioms-job.log" "$evidence/evidence/r15-proof113-axioms-probe.lean") \
+  >"$out/evidence.sha256"
+
+cp "$src/$evidence/r15-closure.json" "$scratch/expected.json"
+rc=0
+(
+  cd "$src"
+  export JS_R15_EXTERNAL_ROOT=$external
+  /usr/bin/time -f 'wall_s=%e peak_rss_kib=%M' "$build/r15-finalize" \
+    c5ee1b3cf24b4c0af6332a6890a2068136a97e68
+) >"$out/replay.log" 2>&1 || rc=$?
+cat "$out/replay.log"
+test "$rc" -eq 0
+cmp "$scratch/expected.json" "$src/$evidence/r15-closure.json"
+cp "$src/$evidence/r15-closure.json" "$out/replayed-closure.json"
+printf 'R15 CLOSURE MATCH %s\n' "$(sha256sum <"$out/replayed-closure.json" | awk '{print $1}')"
