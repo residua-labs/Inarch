@@ -1,0 +1,23 @@
+version = 1
+
+# The repository is Apache-2.0 (LICENSE). The paths below are derived from
+# copyleft upstream projects and keep the upstream licence. NOTICES.md and
+# PROVENANCE.tsv record each upstream and its commit; the licence texts are
+# under licenses/.
+
+[[annotations]]
+path = "semantics/Rsx/FromDedukti/CoqE1/Axioms.lean"
+precedence = "override"
+SPDX-FileCopyrightText = ["The Coq/Rocq authors (https://github.com/coq/coq)", "Residua Labs"]
+SPDX-License-Identifier = "LGPL-2.1-only"
+
+[[annotations]]
+path = [
+  "proofs/polyproof/HolSample/**",
+  "proofs/polyproof/HolTypeDefinition.ml",
+  "proofs/polyproof/HolCone.ml",
+  "proofs/polyproof/DeduktiHolRewriteShapes.lean",
+]
+precedence = "override"
+SPDX-FileCopyrightText = ["The hol2dk authors (https://github.com/Deducteam/hol2dk)", "Residua Labs"]
+SPDX-License-Identifier = "CECILL-2.1"

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+1. **Licence notices made exact.** Files derived from copyleft upstreams now state their licence: LGPL-2.1-only for the file with statements from Coq 8.16.1, and CeCILL-2.1 for the files built on the hol2dk export. `REUSE.toml` records them, and the README lists them. No code, proof or data changed.
+
 ## 0.1
 
 1. **One connector.**

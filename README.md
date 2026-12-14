@@ -53,3 +53,12 @@ Inarch was developed under the internal codename Graft, and the name still appea
 
 - Inarch uses Residua's graph store and import route, and MST-NF's layer-3 API. It pins a tag of each.
 - Residua's compiler chain does not depend on Inarch.
+
+## License
+
+The repository is licensed under Apache-2.0 (LICENSE). Files derived from a copyleft upstream keep that upstream's licence:
+
+- `semantics/Rsx/FromDedukti/CoqE1/Axioms.lean` is LGPL-2.1-only. It carries statements from Coq 8.16.1, `theories/Logic/ClassicalFacts.v` and `ChoiceFacts.v`.
+- `proofs/polyproof/HolSample/`, `proofs/polyproof/HolTypeDefinition.ml`, `proofs/polyproof/HolCone.ml` and `proofs/polyproof/DeduktiHolRewriteShapes.lean` are CeCILL-2.1. They are built on the hol2dk export.
+
+`REUSE.toml` records these exceptions in machine-readable form. NOTICES.md lists every upstream with its licence, including the permissive ones (BSD-3-Clause, CeCILL-B, Apache-2.0, and the HOL Light and Ecma terms). The licence texts are in `licenses/`.

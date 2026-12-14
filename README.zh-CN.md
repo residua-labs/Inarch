@@ -53,3 +53,12 @@ Inarch 开发期间的内部代号是 Graft，它的记录里仍会出现这个�
 
 - Inarch 用 Residua 的图存储和导入路径，以及 MST-NF 的第三层 API，两者都钉住各自的 tag。
 - Residua 的编译链条不依赖 Inarch。
+
+## 许可证
+
+仓库整体采用 Apache-2.0（见 LICENSE）。从传染性许可证的上游派生出来的文件，保留上游的许可证：
+
+- `semantics/Rsx/FromDedukti/CoqE1/Axioms.lean` 采用 LGPL-2.1-only。它包含 Coq 8.16.1 中 `theories/Logic/ClassicalFacts.v` 和 `ChoiceFacts.v` 的命题陈述。
+- `proofs/polyproof/HolSample/`、`proofs/polyproof/HolTypeDefinition.ml`、`proofs/polyproof/HolCone.ml` 和 `proofs/polyproof/DeduktiHolRewriteShapes.lean` 采用 CeCILL-2.1。它们建立在 hol2dk 的导出结果之上。
+
+`REUSE.toml` 以机器可读的形式记录这些例外。NOTICES.md 列出了每个上游项目及其许可证，包括宽松许可证（BSD-3-Clause、CeCILL-B、Apache-2.0，以及 HOL Light 和 Ecma 的条款）。许可证全文在 `licenses/` 目录下。
